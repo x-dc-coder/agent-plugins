@@ -269,9 +269,9 @@ app_roots:
   - name: agents-landing
     type: app_root
     location: "~/.agents/skills"
-    count_baseline: {entries: 31}
+    count_baseline: {entries: 37}
     asserts: []
-    notes: "2026-10-15 政策翻转：软件官方技能常驻该区走官方更新，不收编——orca 系 3（stablyai/orca）+ lark 官方 28（larksuite/cli）；非预期新技能仍按 mv 进主库流程评估"
+    notes: "2026-10-15 政策翻转：软件官方技能常驻该区走官方更新，不收编——orca 系 3（stablyai/orca）+ lark 官方 28（larksuite/cli）+ lumina 官方 6（自建 Lumina well-known，2026-10-21 进驻）；非预期新技能仍按 mv 进主库流程评估"
 
 # ── 本地依赖服务 ──
 services:

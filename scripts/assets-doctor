@@ -584,7 +584,14 @@ LARK_OFFICIAL_SKILLS = {
     "lark-slides", "lark-task", "lark-vc", "lark-vc-agent", "lark-whiteboard",
     "lark-wiki", "lark-workflow-meeting-summary", "lark-workflow-standup-report",
 }
-EXPECTED_LANDING_RESIDENTS = ORCA_OFFICIAL_SKILLS | LARK_OFFICIAL_SKILLS
+# lumina 官方 6 技能（源自建 Lumina 服务 well-known 发现端点，2026-10-21 进驻着陆区；
+# 更新通道 npx skills update lumina-<名> --global，服务端清单见 /.well-known/skills/index.json）
+LUMINA_OFFICIAL_SKILLS = {
+    "lumina-pages", "lumina-pin", "lumina-preview", "lumina-preview-lpw",
+    "lumina-qa", "lumina-repowiki",
+}
+EXPECTED_LANDING_RESIDENTS = (ORCA_OFFICIAL_SKILLS | LARK_OFFICIAL_SKILLS
+                              | LUMINA_OFFICIAL_SKILLS)
 
 
 def check_landing(rep: Report, reg: dict) -> None:
@@ -598,7 +605,7 @@ def check_landing(rep: Report, reg: dict) -> None:
                 hint="mv ~/.agents/skills/<name> ~/projects/dc-skills/ → agent-map 登记 → skills-sync")
     elif residents:
         rep.add(g, "ok", "agents-landing",
-                f"着陆区 {len(residents)} 个官方技能（orca {len(ORCA_OFFICIAL_SKILLS)} + lark {len(LARK_OFFICIAL_SKILLS)}），官方通道自更新 ✅")
+                f"着陆区 {len(residents)} 个官方技能（orca {len(ORCA_OFFICIAL_SKILLS)} + lark {len(LARK_OFFICIAL_SKILLS)} + lumina {len(LUMINA_OFFICIAL_SKILLS)}），官方通道自更新 ✅")
     else:
         rep.add(g, "warn", "agents-landing", "着陆区为空——官方技能未安装（npx skills add stablyai/orca / larksuite/cli -g）")
 
