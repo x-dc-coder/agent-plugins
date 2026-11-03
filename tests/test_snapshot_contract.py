@@ -3,7 +3,7 @@
 确保：
   1. 快照 Schema 格式（schema_version: 1）严格满足 monitor-panel 的对接要求；
   2. 原子落盘写入无残留且内容完备；
-  3. 离线 HTML 仪表盘自包含、无外部网络依赖，包含核心 31 技能和 5 大 Agent 矩阵；
+  3. 离线 HTML 仪表盘自包含、无外部网络依赖，包含核心 31 技能和 6 大 Agent 矩阵；
   4. assets-doctor 的 --export-snapshot 与 --html 参数行为稳定无回归。
 """
 
@@ -54,7 +54,7 @@ class TestSnapshotContract:
         summary = doc["summary"]
         assert summary["skills_total"] == 31
         assert summary["families_total"] == 7
-        assert set(summary["agents"]) == {"claude-code", "grok", "dsh", "zcode", "codex"}
+        assert set(summary["agents"]) == {"claude-code", "grok", "dsh", "zcode", "codex", "tianshu"}
         assert summary["load_modes"]["auto"] == 10
         assert summary["load_modes"]["manual"] == 21
         assert summary["roles"]["entry"] == 7
@@ -71,7 +71,7 @@ class TestSnapshotContract:
         assert p["role"] == "standalone"
         assert p["family"] is None
         assert p["load_mode"] == "manual"
-        assert set(p["mounts"].keys()) == {"claude-code", "grok", "dsh", "zcode", "codex"}
+        assert set(p["mounts"].keys()) == {"claude-code", "grok", "dsh", "zcode", "codex", "tianshu"}
         assert p["status"] == "ok"
 
         # 检查带警告的技能状态映射

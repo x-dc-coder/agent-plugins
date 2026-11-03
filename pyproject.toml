@@ -31,9 +31,12 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "scripts", "word-extractor/scripts", "paper-reader/scripts", "paper-metrics/scripts", "thesis-writing/scripts", "unified-search/scripts", "cloudreve-storage/scripts"]
+testpaths = ["tests", "scripts", "word-extractor/scripts", "paper-metrics/scripts", "thesis-writing/scripts", "unified-search/scripts", "cloudreve-storage/scripts"]
 python_files = ["test_*.py"]
-addopts = "-q"
+# --import-mode=importlib：多个 skills 各自持有 scripts/ 包，默认 prepend 模式会让
+# 同名 test 模块/包互相覆盖（ModuleNotFoundError: scripts.test_*）。importlib 模式按
+# 文件路径导入，不写 sys.path，跨目录同名测试可共存。
+addopts = "-q --import-mode=importlib"
 
 [tool.uv]
 package = false
