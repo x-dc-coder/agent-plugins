@@ -4,7 +4,7 @@ description: >
   software 族入口。当用户要 commit、提交、rebase、squash、blame、bisect、查谁写的、初始化仓库、推送、push、PR、issue、release、发布、Actions、CI、gh，读 git-master（git 与 GitHub 全流程都在这一个技能）；
   崩溃、静默失败、结果错误、内存泄漏、卡死，读 debugging；
   任意语言的调用链、谁在调用、大仓影响面，读 codegraph-explore；假绿、测试门禁，读 test-guardian；
-  代码 deslop、去掉代码里的 AI 味，读 remove-ai-slops（论文的 AI 腔不在这里，走 paper-metrics）。派发子代理、按角色组合选模型、交叉分析、架构决策、外部专家，也读本技能。写或改 .py/.pyi/.rs/.ts/.tsx/.mts/.cts/.go 时也先读本技能。
+  代码 deslop、去掉代码里的 AI 味，读 remove-ai-slops（论文的 AI 腔不在这里，走 paper-metrics）。派发子代理、按角色组合选模型、交叉分析、架构决策，也读本技能。写或改 .py/.pyi/.rs/.ts/.tsx/.mts/.cts/.go 时也先读本技能。
   哲学：Pydantic v2、serde+thiserror、Zod、gin+sqlc+pgx，parse-don't-validate，250 行，TDD。
 metadata:
   family: software
@@ -31,24 +31,23 @@ git 与 GitHub 的事都进 git-master，一次请求按 Mode Gate 先归类唯�
 
 ## 子代理派发
 
-编程或架构任务需要派发子代理、做交叉分析或请外部专家时，按「角色 → Agent → 模型」派发。终审由主会话直接承担（`grok-4.7` 官方渠道），不经派发。渠道、协议、窗口、思考档位与 Agent 渠道事实见 [`references/模型渠道.md`](references/模型渠道.md)（与 [`docs/arch/模型渠道.md`](docs/arch/模型渠道.md) 同一份）。登记只记渠道事实，不决定派谁。
+编程或架构任务需要派发子代理或做交叉分析时，按「角色 → Agent → 模型」派发。终审由主会话直接承担（`grok-4.7` 官方渠道），不经派发。渠道、协议、窗口、思考档位与 Agent 渠道事实见 [`references/模型渠道.md`](references/模型渠道.md)（与 [`docs/arch/模型渠道.md`](docs/arch/模型渠道.md) 同一份）。登记只记渠道事实，不决定派谁。
 
 1. **角色组合（Agent 承载）**。先对上角色，再按表选 Agent 与模型；同一行的模型一起用。用户点名模型或 Agent 时，按用户指定执行。
 
 | 角色 | 常用组合 |
 |---|---|
-| 执行 | Grok 子代理：`deepseek-v4.1-flash`（默认，8320 网关）或 `gemini-3.8-flash`。 |
-| 交叉分析 | Grok 子代理：`glm-5.3` + `grok-4.7`，加难时 + `Atria-Dawn-Preview`；仍不收敛（分歧 >2 处且两轮无收敛迹象）才跨 Agent 升 commandcode `muse-spark-1.3` |
+| 执行 | Grok 子代理：`deepseek-flash`（默认，8320 网关）或 `gemini-3.8-flash`。 |
+| 交叉分析 | Grok 子代理：`glm-5.3` + `grok-4.7`，加难时 + `Atria-Dawn`；仍不收敛（分歧 >2 处且两轮无收敛迹象）才跨 Agent 升 commandcode `muse-spark-1.3` |
 | 分析（默认启用） | commandcode：`muse-spark-1.3`（性价比最高，分析默认档） |
 | 难题升级 | commandcode：`kimi-k3`（bug 深挖）或 `claude-sonnet-5-5`（设计仲裁）——非常难的任务才启用，按问题类型二选一 |
 | 前端优化 | 默认双 Agent：`gemini-3.8-flash`（Grok 子代理）+ `step`（step CLI，仅 `step-5-preview`） |
 | StepFun 模型 | 一律 step CLI（仅 `step-5-preview`）；Grok 内 slug 停止派发 |
-| 外部专家 | codex：`gpt-6-astra`（连续 2 次失败由用户带到外部客户端） |
 
 2. **交叉分析**。组合内的模型各自给出分析，主会话综合后裁决。看缺陷、边界和分歧。
-3. **外部专家**。任务足够复杂，或内部组合仍无法收敛时，把背景、分歧和待决问题交给 `gpt-6-astra`。渠道不可用时，由用户把同一份问题带到外部客户端。
-4. **产物落盘**。commandcode / step / codex 的产物按 输出规范.md 落 `<cwd>/skills-output/software/programming/<时间戳>/`，主会话读文件综合。step 派发任务默认含「完成后写产物文件」契约；`/exit` 是客户端命令、agent 无法代发，由派发方确认产物后发送关闭。
-5. **连通性**。Grok slug 用 `check_models.py`；commandcode 只测 `muse-spark-1.3`（`kimi-k3`、`claude-sonnet-5-5` 在册已验证，直接派发）；step 用 `step --list-models`；codex 直接试跑。
+3. **Atria 并行用法**。Atria-Dawn 原生支持并行工具调用，多流请求并发近线性伸缩（实测数据见 [`references/模型渠道.md`](references/模型渠道.md)）。派发 Atria 子代理时：prompt 显式要求「相互独立的探查（多文件/多命令）一轮打包发出」；大范围审查/分析按模块拆 2–4 个并行 lane，总时延 ≈ 单路。瓶颈在解码 ~20–30 tps 与轮数，与上下文大小无关；拥塞时段集群级 429 由网关冷却自愈回落 official。
+4. **产物落盘**。commandcode / step 的产物按 输出规范.md 落 `<cwd>/skills-output/software/programming/<时间戳>/`，主会话读文件综合。step 派发任务默认含「完成后写产物文件」契约；`/exit` 是客户端命令、agent 无法代发，由派发方确认产物后发送关闭。
+5. **连通性**。Grok slug 用 `check_models.py`；commandcode 只测 `muse-spark-1.3`（`kimi-k3`、`claude-sonnet-5-5` 在册已验证，直接派发）；step 用 `step --list-models`。
 
    ```bash
    cd ~/projects/dc-skills && uv run python scripts/check_models.py -m <model-slug>
