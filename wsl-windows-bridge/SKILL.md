@@ -27,6 +27,44 @@ WSL2 runs a Linux kernel — Windows-only capabilities (COM, Win32 API, Registry
 
 **核心原则：本地首选 pythonw，特权/门禁走 SSH；能直调不套壳。**
 
+## ⚡ 高频速查（80% 的跨边界调用照抄即可，模板已内置编码与引号防护）
+
+**① PowerShell 单行（中文安全 + bash 引号安全）——最常用**
+
+```bash
+pwsh.exe -NoProfile -Command '[Console]::OutputEncoding=[Text.Encoding]::UTF8; <你的命令>'
+```
+
+- 外层**必须 bash 单引号**：双引号内 `$_`/`$var` 会被 bash 提前展开吞掉（2026-10-20 实测事故：`$_` 被吃成 `--`，PowerShell 报错且错误文本 GBK 乱码）
+- 前缀 `[Console]::OutputEncoding=...`：中文 Windows 的报错/警告输出是 GBK，不加必乱码
+
+**② 需要 PowerShell 变量（`$_` / `$env:` / `$args`）**
+
+同 ①——单引号内 `$` 原样到达 PowerShell。payload 自身含单引号时用 `'\''` 转义。
+
+**③ 输出含中文或量大：写文件绕开管道**
+
+```bash
+pwsh.exe -NoProfile -Command '<命令> | Out-File -FilePath C:\Temp\out.txt -Encoding utf8'
+cat /mnt/c/Temp/out.txt
+```
+
+**④ Windows Python 脚本（无弹窗 + 中文安全）**
+
+```bash
+/mnt/e/venvs/<name>/Scripts/pythonw.exe -X utf8 'C:\path\to\script.py'
+```
+
+（绝对路径 + `-X utf8`；GPU / 后台 / 资源限制见下文专章与 references/python-channel.md）
+
+**⑤ 简单系统工具（reg / sc / tasklist，纯 ASCII 输出）**
+
+直接 pipe：`reg.exe query ...`。输出含中文时按 ③ 写文件。
+
+---
+
+以下为深度内容（通道细节、GPU、SSH 门禁、排错表），按需阅读。
+
 ## ⚠️ 无弹窗强制规则（HEADLESS，代码级强制 → `scripts/gpu_safe_subprocess.py::_ensure_pythonw`）
 
 1. **全程 pythonw.exe**：任何 Windows Python 子进程必须用 `pythonw.exe`（GUI 子系统，**永不弹窗**）。严禁直接用 `python.exe`（控制台子系统，**必弹 conhost**）——即使输出已重定向。
@@ -124,6 +162,7 @@ echo ':WSLInterop:M::MZ::/init:' | sudo tee /proc/sys/fs/binfmt_misc/register
 
 | Error | Meaning | Fix |
 |-------|---------|-----|
+| PowerShell 报错文本变乱码（`����λ��`） | 中文 Windows 错误输出走 GBK + bash 双引号吞 `$_` | 外层单引号 + 前缀 `[Console]::OutputEncoding=UTF8`（见高频速查 ①②） |
 | `Exec format error` | WSLInterop not registered | Register with `binfmt_misc` |
 | pythonw 下 print 无输出/卡住 | sys.stdout=None → print 抛异常且 traceback 丢失 | worker 开头显式 `sys.stdout=sys.stderr=open(日志,"a",encoding="utf-8",buffering=1)`（Windows 路径） |
 | 求解器（HiGHS 等）在 pythonw 下阻塞 | C 库写 fd1 遇无效句柄 | 设 `output_flag=False`；Popen 重定向 stdout |
