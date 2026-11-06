@@ -128,6 +128,22 @@ agents:
     skills: base
     extra: []   # 注：~/.codex/skills/.system 为 Codex 自带系统技能，skills-sync 不碰真实目录
 
+  tianshu:
+    dir: ~/.rivet/skills
+    skills: []                # 深水区代码施工定位：不吃全量 base
+    extra:                    # 仅精选 11 个高频工程基座与底层桥梁
+      - programming           # 编程任务分流入口
+      - debugging             # 系统化调试
+      - git-master            # Git 与 GitHub 全流程
+      - test-guardian         # 测试工程质量规范
+      - remove-ai-slops       # AI 味代码清除
+      - codegraph-explore     # 大仓符号索引与调用链
+      - db-skill              # MySQL / PostgreSQL 数据库查询
+      - wsl-windows-bridge    # WSL ↔ Windows 跨边界调用
+      - vision-workflow       # 8320 网关视觉 CLI
+      - unified-gateway       # 本地模型网关运维
+      - unified-search        # 统一多源搜索
+
   # Windows 侧只读消费（DSH 等会话）：platform=windows 使 WSL 侧跳过，Windows 侧处理
   dsh-win:
     dir: C:/Users/32841/.dsh/skills
