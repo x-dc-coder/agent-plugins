@@ -28,14 +28,14 @@ disable-model-invocation: true
        ├─ 配置驱动: ~/.local/share/model-gateway/config.json (文件 mtime 热重载)
        ├─ 日志审计: ~/.local/share/model-gateway/logs/gateway-YYYY-MM-DD.jsonl
        │
-       ▼ (经系统代理 127.0.0.1:7899 或境外直连)
+       ▼ (系统路由：Tailscale exit node dc-pi，不设 HTTP 代理)
 [上游服务提供商: 端砚 / 智谱 / StepFun / XLF / CommandCode / AgentRouter 等]
 ```
 
 - **网关核心目录**：`/home/dc/.local/share/model-gateway`
 - **网关配置路径**：`/home/dc/.local/share/model-gateway/config.json`
 - **客户端配置**：`/home/dc/.grok/config.toml`
-- **本地代理出口**：直连探测上游接口时走 `http://127.0.0.1:7899`，访问本地网关 `127.0.0.1:8320` 时绕过代理。
+- **出站**：跟随系统路由，经 Tailscale 到 dc-pi（`100.64.0.7`）。不要设置 `http_proxy` / `https_proxy`。`127.0.0.1:7890` 与 `:7899` 已停用。访问本地网关 `127.0.0.1:8320` 时保持 `NO_PROXY=localhost,127.0.0.1,::1`。
 
 ---
 
@@ -104,13 +104,11 @@ disable-model-invocation: true
 ```bash
 python3 -c '
 import urllib.request, json
-proxy = urllib.request.ProxyHandler({"https": "http://127.0.0.1:7899"})
-opener = urllib.request.build_opener(proxy)
 req = urllib.request.Request(
     "https://api.example.com/v1/models",
     headers={"Authorization": "Bearer sk-xxx"}
 )
-with opener.open(req, timeout=10) as resp:
+with urllib.request.urlopen(req, timeout=10) as resp:
     data = json.loads(resp.read().decode())
     print("HTTP Status:", resp.status, "Models count:", len(data.get("data", [])))
 '
@@ -181,13 +179,10 @@ EOF
    - **账户额度耗尽**：返回 `insufficient_quota` 或 `402`，表明需要充值充币。
    - **协议拒批**：返回 `403` 或 `model_not_found`，需检查 `upstream_protocol` 是否需切为 `responses`。
 3. **即时清空冷却（平稳重启网关）**：
-   在额度已充值或故障恢复后，网关内存中可能残留数千秒退避。通过重启服务快速归零：
+   在额度已充值或故障恢复后，网关内存中可能残留数千秒退避。只使用官方入口，它会卸掉已停用的 HTTP 代理再拉起：
    ```bash
-   PID=$(pgrep -f "gateway.py" | grep -v $$ | head -n 1)
-   [ -n "$PID" ] && kill "$PID" && sleep 1
-   nohup python3 /home/dc/.local/share/model-gateway/gateway.py > /home/dc/.local/share/model-gateway/gateway.log 2>&1 &
-   sleep 1
-   curl -s http://127.0.0.1:8320/health | jq .status
+   /home/dc/.local/share/model-gateway/scripts/restart-gateway.sh restart
+   curl -s --noproxy '*' http://127.0.0.1:8320/health | jq .status
    ```
 
 ---
