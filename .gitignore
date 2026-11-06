@@ -84,6 +84,9 @@ doubao-vision-workspace/
 # OpenCode / OhMyOpenCode 运行期元数据（机器相关）
 .omo/
 
+# rivet / Tianshu CLI 本地工作目录（meridian.db、artifacts 等，每台机器独立）
+.rivet/
+
 # ──────────────────────────────────────────────────────────
 # SKILL 重型 venv / 模型缓存（不可提交，单个体积 500MB-5GB+）
 # ──────────────────────────────────────────────────────────
