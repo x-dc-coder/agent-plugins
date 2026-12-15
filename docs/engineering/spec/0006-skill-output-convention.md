@@ -1,6 +1,7 @@
 # SKILL 输出目录规范（输出规范.md）—— 统一产物树
 
-> 状态：adr · 日期：2026-09-24 · Scope：skill
+> 状态：superseded · 日期：2026-09-24 · Scope：skill
+> 被取代：[0011-plugin-output-convention.md](./0011-plugin-output-convention.md)（2026-12-15 定稿）
 >
 > **定位：唯一事实源。** 所有 SKILL 的文件产物（最终产物、中间产物、跨会话状态）默认落入
 > **统一产物树**；显式指定（`--output` / 技能正文）优先，但最终产物始终在主库留审计副本。

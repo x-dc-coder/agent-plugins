@@ -1,6 +1,7 @@
 # SKILL 开发与修改规则
 
-> 状态：adr · 日期：2026-09-23 · Scope：skill
+> 状态：superseded · 日期：2026-09-23 · Scope：skill
+> 被取代：[0007-plugin-skill-authoring.md](./0007-plugin-skill-authoring.md)（2026-12-15 定稿）
 >
 > 本文档基于 2026-07-19 全量 SKILL 审查（23 个修复项）沉淀的规则。后续新增 SKILL 或修改现有 SKILL 行为时**必须**遵守本文档。违反任意一条都可能导致审查被退回。
 >

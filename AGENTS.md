@@ -1,13 +1,15 @@
 # Agent 插件仓库（agent-plugins）
 
 本仓库按 `docs/engineering/spec/0001-plugin-cross-platform-standard.md`（Lean v2）组织：
-4 个活跃插件、5 个活跃技能、4 个图表辅助目录。`agent-map.yaml` 是插件归属、版本、可见性与
+4 个核心插件（5 个核心技能）与 4 个图表辅助目录构成核心基线，另有 2 个私有独立孵化插件
+（`grok-dispatch`、`wp-formatter`），全仓共 6 个插件、7 个活跃技能。`agent-map.yaml` 是插件归属、版本、可见性与
 发布元数据的唯一事实源；双端 Manifest、根 Marketplace 与 `.agents/plugins.json` 由
 `scripts/plugin-catalog.py` 生成，禁止手工编辑。
 
 ## 目录结构
 
 - `plugins/<plugin>/skills/<skill>/SKILL.md`：唯一活跃技能布局，禁止顶层平铺技能目录。
+- 私有独立孵化插件（`category: standalone`、`lifecycle: incubating`）沿用同一插件技能布局，当前为 `plugins/grok-dispatch/` 与 `plugins/wp-formatter/`。
 - `plugins/diagram-drawing/skills/diagram/scripts/diagram-{er,module,sequence,usecase}/`：四个图表辅助目录，不是独立技能，不得包含 `SKILL.md`。
 - 插件内禁止 `agents/` 目录、`agents/*.md` 与 `agents/openai.yaml`（R09）。
 - `scripts/`、`tests/`、`docs/`、`agent-map.yaml`、`registry.yaml`、`AGENTS.md`、`archive/`、`skills-output/` 为根治理文件，不进入插件与公开导出树（R07）。
@@ -34,7 +36,7 @@
 仓库启用 `githooks/pre-commit`（首次克隆后执行 `git config core.hooksPath githooks`）。每次提交依次运行：
 
 1. `uv run python scripts/plugin-catalog.py --check`：生成物逐字节一致（R56）
-2. `uv run python scripts/validate.py plugins`：4 插件 / 5 技能 / 4 辅助目录及跨端契约（R01–R18）
+2. `uv run python scripts/validate.py plugins`：核心基线 4 插件 / 5 技能 + 已登记独立插件（当前 2 个）/ 总计 6 插件 / 7 活跃技能 / 4 辅助目录及跨端契约（R01–R18、R55）
 3. `uv run python scripts/skills-sync --check`：插件技能布局与 `agent-map.yaml` 零漂移（R55）
 4. `uv run python scripts/mcp-apply.py --check`：仅 `codegraph` 受控声明且无 SSE / `context7` 包装（R32–R35/R57）
 5. `uv run python -m pytest`：全部测试通过（R58）

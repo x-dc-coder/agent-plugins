@@ -6,14 +6,16 @@
 
 ## 插件与技能
 
-当前精确包含 **4 个插件、5 个活跃技能、4 个图表辅助目录**：
+当前精确包含 **6 个插件、7 个活跃技能、4 个图表辅助目录**：其中 4 个核心插件构成 Lean v2 核心基线（5 个核心技能），另有 2 个私有独立孵化插件（`grok-dispatch`、`wp-formatter`，在 `agent-map.yaml` 中声明为 `category: standalone`、`lifecycle: incubating`）：
 
 | 插件目录 | 可见性 | 活跃技能 | 技能数 | 说明 |
 | --- | --- | --- | ---: | --- |
-| `plugins/diagram-drawing/` | `public` | `diagram` | 1 | ER、模块、时序、用例四类图表 |
-| `plugins/dsh-plugin-dev/` | `private` | `dsh-plugin-troubleshooting`、`dsh-ui-optimization` | 2 | DSH 插件开发、排查与界面优化 |
-| `plugins/agent-infra/` | `private` | `agent-infra` | 1 | Agent 基础设施管理 |
-| `plugins/task-hub/` | `private` | `task-hub` | 1 | 个人任务中心与跨会话任务管理 |
+| `plugins/diagram-drawing/` | `public` | `diagram` | 1 | 核心基线；ER、模块、时序、用例四类图表 |
+| `plugins/dsh-plugin-dev/` | `private` | `dsh-plugin-troubleshooting`、`dsh-ui-optimization` | 2 | 核心基线；DSH 插件开发、排查与界面优化 |
+| `plugins/agent-infra/` | `private` | `agent-infra` | 1 | 核心基线；Agent 基础设施管理 |
+| `plugins/task-hub/` | `private` | `task-hub` | 1 | 核心基线；个人任务中心与跨会话任务管理 |
+| `plugins/grok-dispatch/` | `private` | `grok-dispatch` | 1 | 独立孵化插件；外部 grok 模型调度与协同工作流 |
+| `plugins/wp-formatter/` | `private` | `wp-formatter` | 1 | 独立孵化插件；Words-Production docx 格式检查、修复与视觉验收（纯 CLI 运行时） |
 
 `diagram` 的 4 个辅助目录位于 `plugins/diagram-drawing/skills/diagram/scripts/`：
 
@@ -35,7 +37,7 @@ uv run python scripts/<script>.py ...            # 根治理脚本
 uv run --project plugins/diagram-drawing python ...   # 含 Python 的插件
 ```
 
-根依赖与开发依赖由 `pyproject.toml` 管理；含 Python 的插件提供自己的 `pyproject.toml`，通过 `uv run --project <plugin-root>` 运行。外部 CLI 与 MCP 冻结清单见 `registry.yaml` 与 `agent-map.yaml`。
+根依赖与开发依赖由 `pyproject.toml` 管理；含 Python 的插件提供自己的 `pyproject.toml`，通过 `uv run --project <plugin-root>`（如 `plugins/wp-formatter/runtime`）运行。外部 CLI 与 MCP 冻结清单见 `registry.yaml` 与 `agent-map.yaml`。
 
 ## 提交门禁（pre-commit）
 
@@ -46,7 +48,7 @@ git config core.hooksPath githooks
 ```
 
 1. `uv run python scripts/plugin-catalog.py --check`：双端 Manifest、Marketplace 与 `.agents/plugins.json` 零漂移
-2. `uv run python scripts/validate.py plugins`：插件布局与跨端契约校验（R01–R18、R55）
+2. `uv run python scripts/validate.py plugins`：核心基线 4 插件 / 5 技能 + 已登记独立插件（当前 2 个）/ 总计 6 插件 / 7 活跃技能 / 4 辅助目录及跨端契约校验（R01–R18、R55）
 3. `uv run python scripts/skills-sync --check`：`agent-map.yaml` 与插件技能布局零漂移
 4. `uv run python scripts/mcp-apply.py --check`：仅 `codegraph` 全局临时声明，无 SSE 与 `context7` 自定义包装
 5. `uv run python -m pytest`：全量测试通过

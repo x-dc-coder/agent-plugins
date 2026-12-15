@@ -1,6 +1,7 @@
-# SKILL 环境依赖总览（环境依赖.md）
+# 环境依赖总览
 
 > 状态：adr · 日期：2026-08-29 · Scope：governance
+> 更新：2026-12-15（同步 Lean v2 工具链边界与 R40–R45 更新聚合通道）
 >
 > **定位**：本仓库 Lean v2 插件与技能运行所需的**外部工具统一登记表**与验证入口。
 > 新增/修改技能引入新工具依赖时：① 登记到下表 → ② 技能 frontmatter 声明
@@ -66,7 +67,7 @@ metadata:
   requires-bins: "uv, mmdc"   # 工具名，多个用逗号分隔；对应用户环境的 B 类工具
 ```
 
-正文声明：依赖段写“依赖见 `环境依赖.md` 依赖登记表”并指明所需工具即可，不重复安装步骤。
+正文声明：依赖段写明所需工具并引用本文件（环境依赖总览）的登记表即可，不重复安装步骤。
 
 ## 异常与兼容
 
@@ -85,17 +86,32 @@ metadata:
 
 | 命令 | 脚本 | 职责 | 网络 | 耗时 |
 |---|---|---|---|---|
-| `skill-doctor` | `scripts/skill-doctor.mjs` | **有效性 + 注册完整性**：扫描 `plugins/*/skills/*/SKILL.md` 与各 Agent 技能根，按 realpath 去重；检查缺失 `SKILL.md`/断链注册、二进制、守护进程、venv 与依赖 → READY·DEGRADED·UNAVAILABLE | 零网络 | 通常 <250ms |
-| `skill-update-check` | `scripts/skill-update-check.py` | **版本**：npm / pypi / github / self / baseline 五类通道扫更新 + 环境依赖.md 登记漂移 | 只读 | ~1-3s |
-| `skillctl` | `scripts/skillctl` | **生命周期**：契约 lint / 死链清理 / 5 阶段安全移除 / 秒级回滚 | 零网络 | 毫秒级 |
+| `skill-doctor` | `scripts/skill-doctor.mjs` | **有效性 + 注册完整性**：扫描 `plugins/<plugin>/skills/<skill>/SKILL.md`（排除图表辅助目录与退役技能），按 realpath 去重；检查缺失 `SKILL.md`、断链注册、二进制、守护进程、venv 与依赖 → READY·DEGRADED·UNAVAILABLE | 零网络 | 通常 <250ms |
+| `skill-update-check` | `scripts/skill-update-check.py` | **更新聚合（Mode 1，R40–R45）**：本地 CLI + `state.json` 账本，按五类来源只读采集变更并输出 `updated` / `unchanged` / `error` / `skipped` 分级结果 | 只读（除本地 `state.json`） | ~1-3s |
+| `skillctl` | `scripts/skillctl` | **生命周期**：契约 lint / 清单巡检 / 5 阶段安全移除 / 归档恢复 | 零网络 | 毫秒级 |
 
 `doctor` 与 `assets-doctor` 提供声明式健康断言与插件资产巡检；`skill-update-check` 负责多源更新聚合。
 
-**新增外部依赖时**：① 本表登记版本 → ② 技能 frontmatter 声明 `metadata.requires-bins`
-→ ③ 在 `registry.yaml` 与 `scripts/skill-update-check.py` 的 `TRACKED_DEPS` 登记断言与升级命令，即可纳入自动检查。
+### 更新聚合通道（Mode 1，R40–R45）
 
-> **登记漂移**：本表版本会被 `skill-update-check` 作为基线比对；发现漂移时同步更新本表即可。
+- **形态**：`scripts/skill-update-check.py` 是本地 CLI + `state.json` 状态账本，不引入常驻服务、Docker 监控栈或自动推送（R40）；除写入本地 `state.json` 外，不修改被监控仓库、包索引、MCP 服务或网页。
+- **五类监控源**：
+
+| 监控源 | 首选采集方式 | 回退方式 / 约束 |
+|---|---|---|
+| GitHub 仓库 | `releases.atom` | `commits/<branch>.atom`；不以匿名 REST API 作为默认通道（R41） |
+| MCP Server | npm registry、PyPI JSON、远程 endpoint 健康检查 | 与当前已安装版本及本地配置比对 |
+| 外部 SKILL | `npx skills check` | `skills-check`、锁定仓库 GitHub Atom |
+| 外部 Plugin | 远程 `marketplace.json`、`plugin.json` 条件 GET | `ETag` / `If-None-Match` |
+| Web 与期刊通知 | RSS/Atom | 条件 HTTP + CSS selector 提取公告区并计算规范化文本 SHA-256（R42） |
+
+- **账本与输出契约**：`state.json`（`schema_version: 1`）为每个来源持久化 `version`、`etag`、`hash` 与 `checked_at`（不适用字段为 `null`），原子替换写入，损坏时先备份再重建（R43）；`--only-changed --format markdown|json` 仅输出发生变化的来源（R44）；单源失败不中断其他来源并区分 `updated` / `unchanged` / `error` / `skipped`，`--no-network` 不发起任何网络请求（R45）；输出只含服务名、版本、状态与公开 URL，不打印凭据（R46）。
+
+**新增外部依赖时**：① 本表登记版本与用途 → ② 技能 frontmatter 声明 `metadata.requires-bins`
+→ ③ 在 `registry.yaml` 登记健康断言（`check_cmd`、`asserts`），并按需在 `scripts/skill-update-check.py` 的源配置（默认源或 `--config`）登记监控，即可纳入自动检查。
+
+> **版本基线**：本表为工具登记说明，实际版本断言以 `registry.yaml` 与 `doctor` / `assets-doctor` 的只读检查结果为准；发现漂移时同步更新本表对应行。
 
 ## 待确认
 
-- 无；未在 `registry.yaml` 登记的工具不得作为运行依赖，退役工具不得回流。
+- 无（已于 2026-08-29 定稿冻结；2026-12-15 同步 Lean v2 工具链与 R40–R45 更新聚合描述，无开放阻塞项）。未在 `registry.yaml` 登记的工具不得作为运行依赖，退役工具不得回流。

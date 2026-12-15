@@ -21,6 +21,8 @@ Lean v2 的**核心基线不变量**为 **4 个核心插件、5 个核心技能�
 | `plugins/agent-infra/` | `private` | `agent-infra` | 1 | Agent 基础设施管理 |
 | `plugins/task-hub/` | `private` | `task-hub` | 1 | 个人任务中心与跨会话任务管理 |
 
+> **当前快照（2026-12-15）**：`agent-map.yaml` 在核心基线之外登记了 2 个私有独立孵化插件（`category: standalone`、`lifecycle: incubating`）：`grok-dispatch`（技能 `grok-dispatch`）与 `wp-formatter`（技能 `wp-formatter`）。全仓当前为 **6 个插件 / 7 个活跃技能**（4 个核心插件 / 5 个核心技能 + 2 个独立孵化插件 / 2 个技能）；核心基线、退役集合与公开导出集合（仅 `diagram-drawing`）保持不变。
+
 核心基线之外，允许在 `agent-map.yaml` 的 `plugins:` 中声明额外的独立/孵化插件。每个插件可声明 `lifecycle` 字段，缺省为 `active`：
 
 | `lifecycle` | 含义 | 允许的 `visibility` |
@@ -522,22 +524,11 @@ uv run python scripts/export-public.py --output .dist/public --commit <approved-
 
 **规则 R54：确定性与隔离验证。** 导出必须基于干净工作树与明确 commit，生成确定性文件清单和 SHA-256。隔离目录中必须完成依赖安装、公开测试、四类图表最小样例、链接检查与双端真实加载验证。
 
-## 正反例与边界
-
-- 正例：每个活跃技能唯一归属 `plugins/<plugin>/skills/<skill>/SKILL.md`，Manifest 由生成器产出且 `--check` 零漂移。
-- 反例：在仓库根平铺技能、保留已退役的 `diagram-ers`/`diagram-draft`/`drawio-xml`、在插件内创建 `agents/` 或使用 `dc-` 前缀。
-- 边界：插件内引用保持闭合；跨插件只写技能名与依赖声明，根治理文件不进入插件或公开导出树。
-
-## 合规与后果
-
-- 违反任一规则时，`plugin-catalog.py --check`、`validate.py plugins`、`skills-sync --check`、`mcp-apply.py --check` 或 `pytest` 在提交门禁阻断。
-- 本文状态为 `adr`，核心条款锁定；后续推翻须新建文档并将本文标为 `superseded`（双向互链）。
-
 ### 九、工具链与验收
 
 ### 9.1 必要工具改造
 
-**规则 R55：目录与事实源联动。** `plugin-catalog.py`、`skills-sync`、`mcp-apply.py`、`validate.py`、`assets-doctor`、`new_skill.py`、`check_triggers.py`、`snapshot.py`、`skillctl`、`skill-doctor.mjs` 与 `family-apply.py` 必须从 `plugins/<plugin>/skills/<skill>` 解析路径，并以 `agent-map.yaml` 为唯一归属来源。
+**规则 R55：目录与事实源联动。** `plugin-catalog.py`、`skills-sync`、`mcp-apply.py`、`validate.py`、`assets-doctor`、`new_skill.py`、`check_triggers.py`、`snapshot.py`、`skillctl`、`skill-doctor.mjs` 与 `family-apply.py` 必须从 `plugins/<plugin>/skills/<skill>` 解析路径，并以 `agent-map.yaml` 为唯一归属来源。`family-apply.py` 仅保留为 Lean v2 历史族群标记清理与契约检查的遗留助手：默认 dry-run 检查 `metadata.family` / `metadata.role` / `metadata.load-mode` / `disable-model-invocation` 与 `agents/openai.yaml` 残留，`--apply` 仅清理遗留标记，不再生成或维护旧版技能软链农场；技能布局的物化与漂移校验以 `skills-sync` 为准。
 
 **规则 R56：生成范围固定。** `plugin-catalog.py` 按 `agent-map.yaml` 为全部已登记插件生成 Antigravity Manifest、Claude Code Manifest、私有根 Marketplace 与 `.agents/plugins.json`。`--check` 逐字节比较，`--apply` 只写生成物。
 
@@ -600,15 +591,6 @@ uv run pytest
 - [ ] 导出树无私有插件、退役技能、治理文件、秘密、个人路径、缓存、权重或链接。
 - [ ] 公开仓库使用全新历史，发布动作单独审批。
 
-## 否决项
-
-- 否决自定义子代理组件（`agents/`）、单平台 Hook 事件、SSE MCP、逐技能 `skills` 数组与自定义 `context7` 包装。
-- 否决保留退役技能或辅助目录、保留 `dc-` 前缀，以及绕过事实源手工修改生成物。
-
-## 待确认
-
-- 无；本文为 `adr` 定稿。宿主升级后的兼容复验与字段清单变更按 R59/R60 执行并同步事实源。
-
 ### 十一、规范依据与维护
 
 本文最终范围由用户于 2026-12-14 确认，并参考以下只读资料：
@@ -620,3 +602,23 @@ uv run pytest
 **规则 R59：变更同步。** 修改插件数量、技能归属、公开集合、Hook 事件、MCP 或 CLI 清单时，必须同步更新本文、`agent-map.yaml`、`registry.yaml`、生成器与验收测试。
 
 **规则 R60：宿主 Schema 复验。** Antigravity 或 Claude Code 升级后，必须重新验证 Manifest、Hook 与 MCP 加载行为；本文未完成宿主实测的能力不得宣称为兼容。
+
+## 正反例与边界
+
+- 正例：每个活跃技能唯一归属 `plugins/<plugin>/skills/<skill>/SKILL.md`，Manifest 由生成器产出且 `--check` 零漂移。
+- 反例：在仓库根平铺技能、保留已退役的 `diagram-ers`/`diagram-draft`/`drawio-xml`、在插件内创建 `agents/` 或使用 `dc-` 前缀。
+- 边界：插件内引用保持闭合；跨插件只写技能名与依赖声明，根治理文件不进入插件或公开导出树。
+
+## 合规与后果
+
+- 违反任一规则时，`plugin-catalog.py --check`、`validate.py plugins`、`skills-sync --check`、`mcp-apply.py --check` 或 `pytest` 在提交门禁阻断。
+- 本文状态为 `adr`，核心条款锁定；后续推翻须新建文档并将本文标为 `superseded`（双向互链）。
+
+## 否决项
+
+- 否决自定义子代理组件（`agents/`）、单平台 Hook 事件、SSE MCP、逐技能 `skills` 数组与自定义 `context7` 包装。
+- 否决保留退役技能或辅助目录、保留 `dc-` 前缀，以及绕过事实源手工修改生成物。
+
+## 待确认
+
+- 无（已于 2026-12-14 定稿冻结）。宿主升级后的兼容复验与字段清单变更按 R59/R60 执行并同步事实源。

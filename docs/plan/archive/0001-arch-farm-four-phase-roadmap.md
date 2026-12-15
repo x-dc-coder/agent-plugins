@@ -5,6 +5,8 @@
 > 逻辑 ID：`docs.specs.farm-redesign-roadmap`（manifest 登记，双轨制稳定 ID）  
 > 事实基线版本：dc-skills master  
 > 依据：GPT-6-Astra 顶层架构仲裁、三路专家交叉分析（GLM-5.3 / Atria-Dawn-Preview / Grok-4.7）及用户十大议题指示。
+>
+> **历史定位（Lean v1）**：本文是 Lean v1 时期的全能力农场重构四阶段路线图；相关“技能农场”机制与旧工具链已由 2026-12-14 完成的 Lean v2 插件化迁移取代。当前事实源与规范以 [插件跨平台标准（Lean v2）](../../engineering/spec/0001-plugin-cross-platform-standard.md)、`agent-map.yaml` 与 [Lean v2 迁移记录](./0002-plugin-lean-v2-migration.md) 为准，本文作为历史归档保留。
 
 ---
 

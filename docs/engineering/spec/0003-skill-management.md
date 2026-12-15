@@ -1,6 +1,7 @@
 # SKILL 统一管理方案（全机唯一事实源）
 
-> 状态：adr · 日期：2026-09-23 · Scope：skill
+> 状态：superseded · 日期：2026-09-23 · Scope：skill
+> 被取代：[0008-plugin-skill-management.md](./0008-plugin-skill-management.md)（2026-12-15 定稿）
 >
 > 2026-09-23 建立。本文件是技能管理架构的**唯一事实源**：主库位置、农场模式、各 Agent 自注册机制、管理规约与运维命令。
 > 格式规范见 `技能编写规则.md`（对齐 agentskills.io 开放标准）；启用清单见 `agent-map.yaml`。

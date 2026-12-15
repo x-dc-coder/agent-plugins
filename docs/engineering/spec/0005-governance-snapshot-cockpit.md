@@ -1,6 +1,7 @@
 # 技能资产快照与驾驶舱规格说明书
 
-> 状态：adr · 日期：2026-10-15 · Scope：governance
+> 状态：superseded · 日期：2026-10-15 · Scope：governance
+> 被取代：[0010-governance-plugin-snapshot.md](./0010-governance-plugin-snapshot.md)（2026-12-15 定稿）
 >
 > 逻辑 ID：`docs.specs.skills-snapshot-and-dashboard`（manifest 登记，双轨制稳定 ID）  
 > 事实基线版本：dc-skills master  

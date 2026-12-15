@@ -1,6 +1,7 @@
 # 模型登记
 
-> 状态：adr · 日期：2026-10-04 · Scope：governance
+> 状态：superseded · 日期：2026-10-04 · Scope：governance
+> 被取代：[0004-governance-external-orchestration.md](./0004-governance-external-orchestration.md)（2026-12-15 定稿）
 
 ## 目标与边界
 

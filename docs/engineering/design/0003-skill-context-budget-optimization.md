@@ -1,6 +1,7 @@
 # 上下文预算与技能农场优化方案
 
-> 状态：adr · 日期：2026-10-14 · Scope：skill
+> 状态：superseded · 日期：2026-10-14 · Scope：skill
+> 被取代：[0005-plugin-context-budget.md](./0005-plugin-context-budget.md)（2026-12-15 定稿）
 >
 > 逻辑 ID：`docs.specs.context-budget`（manifest 登记，重命名不影响血缘）
 > 建立 2026-10-14 · 事实基线日 2026-10-14

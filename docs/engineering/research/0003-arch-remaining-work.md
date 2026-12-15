@@ -5,6 +5,8 @@
 > 基线：commit `48231e6`（已推送 origin/master，工作区干净）
 > 事实来源：GitHub open issues 实时拉取 + 代码 grep（非记忆）
 > 生成：2026-09-14
+>
+> **历史上下文（2026-12-15 注记）**：本文记录 2026-09-14 的剩余任务分析，涉及的 `paper-reader`、`paper-metrics`、`thesis-*`、`word-extractor` 等技能与配套脚本已在 Lean v2 迁移（2026-12-14）中退役并冻结于 `agent-map.yaml` 的 `retired:` 列表；本文仅作为当时的状态分析与决策记录保留，不代表当前活跃技能或实施计划。
 
 ## 背景
 

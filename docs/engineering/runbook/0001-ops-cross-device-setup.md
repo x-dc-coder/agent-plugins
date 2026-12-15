@@ -65,7 +65,10 @@ cd ~/projects/agent-plugins && git config core.hooksPath githooks
 ```
 
 > 仓库自带 `.gitattributes`，所有文本文件统一 LF，Windows checkout 不会产生 CRLF 问题。
-> 仓库根目录固定为 **4 个插件、5 个活跃技能、4 个图表辅助目录**，禁止在仓库根平铺技能目录。
+> 仓库根目录当前为 **6 个插件、7 个活跃技能、4 个图表辅助目录**（4 个核心插件 / 5 个核心技能 + 2 个独立孵化插件 / 2 个技能），禁止在仓库根平铺技能目录。
+
+- **预期结果**：`git clone` 退出码为 `0`；`git config --get core.hooksPath` 输出 `githooks`；仓库根包含 `plugins/`、`scripts/`、`agent-map.yaml` 与 `registry.yaml`。
+- **失败判据**：克隆非零退出、钩子路径为空或不是 `githooks` 时停止后续步骤；重新克隆或在仓库根补执行 `git config core.hooksPath githooks` 后再继续。
 
 ---
 
@@ -76,7 +79,8 @@ cd ~/projects/agent-plugins && git config core.hooksPath githooks
 ```bash
 cd ~/projects/agent-plugins
 uv sync                                            # 按 pyproject.toml + uv.lock 建立根 .venv
-uv sync --project plugins/diagram-drawing          # 含 Python 的插件独立环境
+uv sync --project plugins/diagram-drawing          # 含 Python 的核心插件独立环境
+uv sync --project plugins/wp-formatter/runtime     # 独立孵化插件 wp-formatter 的纯 CLI 运行时
 ```
 
 根治理脚本使用仓库根环境：
@@ -89,16 +93,21 @@ cd ~/projects/agent-plugins && uv run python scripts/<script>.py ...
 
 ```bash
 uv run --project plugins/diagram-drawing python ...
+uv run --project plugins/wp-formatter/runtime wp-formatter --help
 ```
 
-#### 4 个插件与 5 个活跃技能
+#### 6 个插件与 7 个活跃技能（4 核心基线 + 2 独立孵化）
 
-| 插件 | 可见性 | 活跃技能 | 说明 |
-|------|--------|----------|------|
-| `plugins/diagram-drawing/` | `public` | `diagram` | ER、模块、时序、用例四类图表；`skills/diagram/scripts/` 下有 4 个辅助目录 |
-| `plugins/dsh-plugin-dev/` | `private` | `dsh-plugin-troubleshooting`、`dsh-ui-optimization` | DSH 插件开发与界面优化 |
-| `plugins/agent-infra/` | `private` | `agent-infra` | Agent 基础设施管理 |
-| `plugins/task-hub/` | `private` | `task-hub` | 个人任务中心与跨会话任务管理 |
+| 插件 | 可见性 | 生命周期 | 活跃技能 | 说明 |
+|------|--------|----------|----------|------|
+| `plugins/diagram-drawing/` | `public` | active | `diagram` | 核心基线；ER、模块、时序、用例四类图表；`skills/diagram/scripts/` 下有 4 个辅助目录 |
+| `plugins/dsh-plugin-dev/` | `private` | active | `dsh-plugin-troubleshooting`、`dsh-ui-optimization` | 核心基线；DSH 插件开发与界面优化 |
+| `plugins/agent-infra/` | `private` | active | `agent-infra` | 核心基线；Agent 基础设施管理 |
+| `plugins/task-hub/` | `private` | active | `task-hub` | 核心基线；个人任务中心与跨会话任务管理 |
+| `plugins/grok-dispatch/` | `private` | incubating | `grok-dispatch` | 独立孵化插件（`category: standalone`）；外部 grok 模型调度与协同工作流 |
+| `plugins/wp-formatter/` | `private` | incubating | `wp-formatter` | 独立孵化插件（`category: standalone`）；docx 格式检查、修复与视觉验收 |
+
+前 4 个插件与 5 个技能构成核心基线；后 2 个插件为私有独立孵化插件（`category: standalone`、`lifecycle: incubating`），各带 1 个活跃技能。全仓合计 6 个插件 / 7 个活跃技能 / 4 个图表辅助目录。
 
 `diagram` 的 4 个辅助目录 `diagram-er`、`diagram-module`、`diagram-sequence`、`diagram-usecase` 不是独立技能，不得包含 `SKILL.md`。双端 Manifest、根 Marketplace 与 `.agents/plugins.json` 由 `scripts/plugin-catalog.py` 生成，禁止手工编辑。
 
@@ -107,7 +116,7 @@ uv run --project plugins/diagram-drawing python ...
 `githooks/pre-commit` 每次提交依次运行：
 
 1. `uv run python scripts/plugin-catalog.py --check`：双端 Manifest、Marketplace 与 `.agents/plugins.json` 零漂移
-2. `uv run python scripts/validate.py plugins`：4 插件 / 5 技能 / 4 辅助目录及跨端契约（R01–R18、R55）
+2. `uv run python scripts/validate.py plugins`：核心基线 4 插件 / 5 技能 + 已登记独立插件（当前 2 个）/ 总计 6 插件 / 7 活跃技能 / 4 辅助目录及跨端契约（R01–R18、R55）
 3. `uv run python scripts/skills-sync --check`：插件技能布局与 `agent-map.yaml` 零漂移
 4. `uv run python scripts/mcp-apply.py --check`：仅 `codegraph` 全局临时声明，无 SSE 与 `context7` 自定义包装
 5. `uv run python -m pytest`：全量测试通过
@@ -122,6 +131,9 @@ uv run python scripts/skills-sync --check
 uv run python scripts/mcp-apply.py --check
 uv run python -m pytest
 ```
+
+- **预期结果**：三次 `uv sync`（根、`plugins/diagram-drawing`、`plugins/wp-formatter/runtime`）均退出码 `0`；上述五项门禁全部退出码 `0`，无漂移、契约错误或测试失败；`skills-sync --check` 输出包含 `[plugins] 6 个插件 / 7 个活跃技能` 且核心基线契约一致。
+- **失败判据**：任一 `uv sync` 失败或任一提交门禁退出码非 `0`（生成物漂移、契约违规、清单不一致、测试失败）即停止后续步骤；按「止血与回滚」恢复环境并修复首个失败项，禁止跳过门禁继续。
 
 #### MCP 与外部工具
 
@@ -146,6 +158,9 @@ EOF
 
 git config --global core.excludesFile ~/.gitignore_global
 ```
+
+- **预期结果**：`git config --get core.excludesFile` 返回 `~/.gitignore_global`（或展开后的绝对路径），且该文件包含 `skills-output/*`、`paper-conversion/*`、`paper-merged/*` 三条规则。
+- **失败判据**：`core.excludesFile` 未设置或忽略文件缺少上述规则时，重新执行本步追加规则与 `git config --global core.excludesFile ~/.gitignore_global`；不得以 `git add -f` 绕过产物忽略。
 
 > 指定产物转正的方法（`git add -f` / `!` 反选 / 审计命令）见 [技能输出规范](../spec/0006-skill-output-convention.md) C-14。
 
@@ -203,4 +218,4 @@ done
 - **提交被拦截** → 按 5 步 pre-commit 逐项执行并修复首个失败项；确认已启用 `git config core.hooksPath githooks`。
 - **`doctor` 报告 CLI 缺失** → 按前置工具表安装对应 CLI；`doctor` 只读检查，不会自动安装或升级。
 - **插件未被宿主发现** → 运行 `uv run python scripts/plugin-catalog.py --check` 与 `validate.py plugins`，确认 Manifest、Marketplace 与 `.agents/plugins.json` 已由生成器产出。
-- **图表辅助目录被误当成技能** → 4 个辅助目录不得包含 `SKILL.md`，活跃技能固定为 5 个。
+- **图表辅助目录被误当成技能** → 4 个辅助目录不得包含 `SKILL.md`；当前活跃技能共 7 个（4 个核心插件 5 个 + 2 个独立孵化插件 2 个）。

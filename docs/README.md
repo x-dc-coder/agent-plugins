@@ -19,31 +19,38 @@
 
 | 编号 | 文档 | Scope | 调研日期 |
 | --- | --- | --- | --- |
-| 0001 | [Canonical 基座设计](./engineering/research/0001-arch-canonical-base-design.md) | arch | 2026-09-14 |
-| 0002 | [开源技术矩阵](./engineering/research/0002-arch-open-source-tech-matrix.md) | arch | 2026-09-13 |
-| 0003 | [剩余任务分析](./engineering/research/0003-arch-remaining-work.md) | arch | 2026-09-14 |
+| 0001 | [指标基座优化设计（content_list.json → 分层文档模型）](./engineering/research/0001-arch-canonical-base-design.md) | arch | 2026-09-14 |
+| 0002 | [Open-source Technology Matrix（Issue #11 产出）](./engineering/research/0002-arch-open-source-tech-matrix.md) | arch | 2026-09-13 |
+| 0003 | [剩余任务分析（paper-reader / paper-metrics）](./engineering/research/0003-arch-remaining-work.md) | arch | 2026-09-14 |
 
 ### 设计模式（`design/`）
 
 | 编号 | 文档 | Scope | 阶段状态 |
 | --- | --- | --- | --- |
-| 0001 | [模型渠道](./engineering/design/0001-governance-model-channels.md) | governance | adr |
-| 0002 | [环境依赖](./engineering/design/0002-governance-env-dependencies.md) | governance | adr |
-| 0003 | [技能上下文预算优化](./engineering/design/0003-skill-context-budget-optimization.md) | skill | adr |
+| 0001 | [模型登记](./engineering/design/0001-governance-model-channels.md) | governance | superseded |
+| 0002 | [SKILL 环境依赖总览（环境依赖.md）](./engineering/design/0002-governance-env-dependencies.md) | governance | adr |
+| 0003 | [上下文预算与技能农场优化方案](./engineering/design/0003-skill-context-budget-optimization.md) | skill | superseded |
+| 0004 | [外部编排与模型渠道设计（Lean v2）](./engineering/design/0004-governance-external-orchestration.md) | governance | adr |
+| 0005 | [插件技能上下文预算设计（Lean v2）](./engineering/design/0005-plugin-context-budget.md) | plugin | adr |
 
 ### 规范模式（`spec/`）
 
 | 编号 | 文档 | Scope | 阶段状态 |
 | --- | --- | --- | --- |
-| 0001 | [插件跨平台标准](./engineering/spec/0001-plugin-cross-platform-standard.md) | plugin | adr |
-| 0002 | [技能编写规则](./engineering/spec/0002-skill-authoring-rules.md) | skill | adr |
-| 0003 | [技能管理](./engineering/spec/0003-skill-management.md) | skill | adr |
-| 0004 | [全资产治理](./engineering/spec/0004-governance-asset-audit.md) | governance | adr |
-| 0005 | [技能快照驾驶舱](./engineering/spec/0005-governance-snapshot-cockpit.md) | governance | adr |
-| 0006 | [技能输出规范](./engineering/spec/0006-skill-output-convention.md) | skill | adr |
+| 0001 | [插件化标准与多端兼容规范（Lean v2）](./engineering/spec/0001-plugin-cross-platform-standard.md) | plugin | adr |
+| 0002 | [SKILL 开发与修改规则](./engineering/spec/0002-skill-authoring-rules.md) | skill | superseded |
+| 0003 | [SKILL 统一管理方案（全机唯一事实源）](./engineering/spec/0003-skill-management.md) | skill | superseded |
+| 0004 | [全资产治理规格说明书](./engineering/spec/0004-governance-asset-audit.md) | governance | superseded |
+| 0005 | [技能资产快照与驾驶舱规格说明书](./engineering/spec/0005-governance-snapshot-cockpit.md) | governance | superseded |
+| 0006 | [SKILL 输出目录规范（输出规范.md）—— 统一产物树](./engineering/spec/0006-skill-output-convention.md) | skill | superseded |
+| 0007 | [插件技能编写规范（Lean v2）](./engineering/spec/0007-plugin-skill-authoring.md) | skill | adr |
+| 0008 | [插件技能管理规范（Lean v2）](./engineering/spec/0008-plugin-skill-management.md) | skill | adr |
+| 0009 | [插件资产治理规范（Lean v2）](./engineering/spec/0009-governance-plugin-assets.md) | governance | adr |
+| 0010 | [插件资产快照与驾驶舱规范（Lean v2）](./engineering/spec/0010-governance-plugin-snapshot.md) | governance | adr |
+| 0011 | [插件产物输出规范（Lean v2）](./engineering/spec/0011-plugin-output-convention.md) | plugin | adr |
 
 ### 手册模式（`runbook/`）
 
 | 编号 | 文档 | Scope | 状态 |
 | --- | --- | --- | --- |
-| 0001 | [跨设备环境搭建](./engineering/runbook/0001-ops-cross-device-setup.md) | ops | active |
+| 0001 | [跨设备环境搭建手册](./engineering/runbook/0001-ops-cross-device-setup.md) | ops | active |
