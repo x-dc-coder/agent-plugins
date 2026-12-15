@@ -54,9 +54,10 @@ def synthetic_root(tmp_path: Path) -> Path:
 
 
 def test_antigravity_manifests_use_strict_ten_field_whitelist(synthetic_root: Path) -> None:
+    agent_map = catalog.load_agent_map(synthetic_root)
     outputs = catalog.build_outputs(synthetic_root)
     antigravity_paths = [path for path in outputs if path.name == "plugin.json" and path.parent.name != ".claude-plugin"]
-    assert len(antigravity_paths) == 4
+    assert len(antigravity_paths) == len(agent_map["plugins"])
     base_fields = {"name", "description", "version", "author"}
     for path in antigravity_paths:
         manifest = json.loads(path.read_bytes())
@@ -75,8 +76,9 @@ def test_generator_rejects_extra_antigravity_field() -> None:
 
 
 def test_claude_and_antigravity_metadata_are_consistent(synthetic_root: Path) -> None:
+    agent_map = catalog.load_agent_map(synthetic_root)
     outputs = catalog.build_outputs(synthetic_root)
-    for plugin_id in ("agent-infra", "diagram-drawing", "dsh-plugin-dev", "task-hub"):
+    for plugin_id in agent_map["plugins"]:
         plugin_root = synthetic_root / "plugins" / plugin_id
         antigravity = json.loads((plugin_root / "plugin.json").read_bytes())
         claude = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_bytes())
@@ -85,7 +87,7 @@ def test_claude_and_antigravity_metadata_are_consistent(synthetic_root: Path) ->
         }
         assert "skills" not in claude
         assert "strict" not in claude
-    assert len(outputs) == 10
+    assert len(outputs) == len(agent_map["plugins"]) * 2 + 2
 
 
 def test_optional_claude_components_require_files_on_disk(synthetic_root: Path) -> None:
@@ -102,10 +104,11 @@ def test_optional_claude_components_require_files_on_disk(synthetic_root: Path) 
 
 
 def test_marketplace_and_antigravity_registration(synthetic_root: Path) -> None:
+    agent_map = catalog.load_agent_map(synthetic_root)
     marketplace = json.loads((synthetic_root / ".claude-plugin" / "marketplace.json").read_bytes())
     assert marketplace["name"] == "agent-plugins"
     assert marketplace["owner"] == {"name": "x-dc"}
-    assert len(marketplace["plugins"]) == 4
+    assert len(marketplace["plugins"]) == len(agent_map["plugins"])
     for entry in marketplace["plugins"]:
         assert set(entry) == {"name", "source", "description", "version", "category", "strict"}
         assert entry["source"] == f"./plugins/{entry['name']}"

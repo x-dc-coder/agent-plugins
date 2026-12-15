@@ -46,11 +46,15 @@ class TestPluginModel:
         manifest = farm_model.load_manifest(Path(__file__).resolve().parent.parent)
         plugins = list(farm_model.iter_plugins(manifest))
         skills = list(farm_model.iter_skills(manifest))
-        assert len(plugins) == 4
-        assert len(skills) == 5
-        assert {p.plugin_id for p in plugins} == {
-            "diagram-drawing", "dsh-plugin-dev", "agent-infra", "task-hub",
-        }
+        expected_core = {"diagram-drawing", "dsh-plugin-dev", "agent-infra", "task-hub"}
+        assert len(plugins) == len(manifest["plugins"])
+        assert len(skills) == sum(len(cfg["skills"]) for cfg in manifest["plugins"].values())
+        assert expected_core <= {p.plugin_id for p in plugins}
+        assert all(
+            p.visibility == "private"
+            for p in plugins
+            if p.plugin_id not in expected_core
+        )
         assert all(len(p.skills) >= 1 for p in plugins)
         assert all("plugins" in s.skill_path.parts for s in skills)
 

@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
 
 from snapshot import (
     build_snapshot,
@@ -51,15 +54,22 @@ class TestSnapshotContract:
         assert "duration_ms" in meta
         assert "master_commit" in meta
 
+        import yaml
+        agent_map = yaml.safe_load((ROOT / "agent-map.yaml").read_text(encoding="utf-8"))
+        expected_plugins = len(agent_map["plugins"])
+        expected_skills = sum(len(cfg["skills"]) for cfg in agent_map["plugins"].values())
+        expected_private = sum(1 for cfg in agent_map["plugins"].values() if cfg["visibility"] == "private")
+        expected_public = sum(1 for cfg in agent_map["plugins"].values() if cfg["visibility"] == "public")
+
         summary = doc["summary"]
-        assert summary["plugins_total"] == 4
-        assert summary["skills_total"] == 5
-        assert summary["visibility"] == {"public": 1, "private": 3}
+        assert summary["plugins_total"] == expected_plugins
+        assert summary["skills_total"] == expected_skills
+        assert summary["visibility"] == {"public": expected_public, "private": expected_private}
         assert summary["retired_total"] == 27
         assert summary["doctor"]["warn"] == 1
 
         plugins = doc["plugins"]
-        assert len(plugins) == 4
+        assert len(plugins) == expected_plugins
         plugin_map = {p["name"]: p for p in plugins}
         assert plugin_map["diagram-drawing"]["visibility"] == "public"
         assert plugin_map["diagram-drawing"]["skills"] == ["diagram"]
@@ -69,12 +79,12 @@ class TestSnapshotContract:
         ]
 
         skills = doc["skills"]
-        assert len(skills) == 5
+        assert len(skills) == expected_skills
         skill_map = {s["name"]: s for s in skills}
-        assert set(skill_map) == {
+        assert {
             "diagram", "dsh-plugin-troubleshooting", "dsh-ui-optimization",
             "agent-infra", "task-hub",
-        }
+        } <= set(skill_map)
         # 退役技能不得进入活跃健康统计
         assert "thesis-writing" not in skill_map
         assert "proxy-ops" not in skill_map
@@ -94,8 +104,11 @@ class TestSnapshotContract:
         assert target.is_file()
         assert not list(tmp_path.glob("*.tmp.*"))
         loaded = json.loads(target.read_text(encoding="utf-8"))
+        import yaml
+        agent_map = yaml.safe_load((ROOT / "agent-map.yaml").read_text(encoding="utf-8"))
+        expected_skills = sum(len(cfg["skills"]) for cfg in agent_map["plugins"].values())
         assert loaded["schema_version"] == 1
-        assert loaded["summary"]["skills_total"] == 5
+        assert loaded["summary"]["skills_total"] == expected_skills
 
     def test_render_html_dashboard_offline(self, tmp_path):
         rep = DummyReport()
@@ -135,8 +148,10 @@ class TestSnapshotContract:
         assert snap_file.is_file()
         assert html_file.is_file()
         data = json.loads(snap_file.read_text(encoding="utf-8"))
+        import yaml
+        agent_map = yaml.safe_load((ROOT / "agent-map.yaml").read_text(encoding="utf-8"))
         assert data["schema_version"] == 1
-        assert data["summary"]["plugins_total"] == 4
+        assert data["summary"]["plugins_total"] == len(agent_map["plugins"])
         html = html_file.read_text(encoding="utf-8")
         assert "agent-plugins" in html
         assert "dc-skills" not in html

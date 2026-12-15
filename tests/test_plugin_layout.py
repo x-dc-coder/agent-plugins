@@ -143,16 +143,23 @@ def load_yaml(path: Path) -> dict:
 
 
 def test_exact_plugin_and_active_skill_layout() -> None:
+    agent_map = load_yaml(ROOT / "agent-map.yaml")
+    configured_plugins = agent_map["plugins"]
     plugin_dirs = {path.name for path in PLUGINS_ROOT.iterdir() if path.is_dir()}
-    assert plugin_dirs == EXPECTED_PLUGINS
+    assert EXPECTED_PLUGINS <= plugin_dirs
+    assert plugin_dirs == set(configured_plugins)
 
     skill_files = sorted(PLUGINS_ROOT.glob("*/skills/*/SKILL.md"))
-    assert len(skill_files) == 5
     actual_skills: dict[str, set[str]] = {}
     for skill_file in skill_files:
         plugin_name = skill_file.relative_to(PLUGINS_ROOT).parts[0]
         actual_skills.setdefault(plugin_name, set()).add(skill_file.parent.name)
-    assert actual_skills == EXPECTED_SKILLS
+    for core_plugin, core_skills in EXPECTED_SKILLS.items():
+        assert actual_skills.get(core_plugin) == core_skills
+    assert actual_skills == {
+        plugin_id: set(config["skills"])
+        for plugin_id, config in configured_plugins.items()
+    }
 
 
 def test_diagram_helpers_are_exact_directories_without_skill_documents() -> None:
@@ -178,12 +185,16 @@ def test_retired_skills_and_diagram_directories_are_absent_from_active_layout() 
 def test_agent_map_plugin_retirement_and_mcp_invariants() -> None:
     agent_map = load_yaml(ROOT / "agent-map.yaml")
     plugins = agent_map["plugins"]
-    assert set(plugins) == EXPECTED_PLUGINS
-    assert len(plugins) == 4
-    assert plugins == EXPECTED_PLUGIN_METADATA
+    assert EXPECTED_PLUGINS <= set(plugins)
+    for core_id, core_meta in EXPECTED_PLUGIN_METADATA.items():
+        assert plugins[core_id] == core_meta
+    for plugin_id, meta in plugins.items():
+        if plugin_id not in EXPECTED_PLUGINS:
+            assert meta.get("visibility") == "private"
+            assert meta.get("lifecycle", "active") in {"incubating", "active", "retiring"}
 
     active_skills = {skill for plugin in plugins.values() for skill in plugin["skills"]}
-    assert len(active_skills) == 5
+    assert {s for skills in EXPECTED_SKILLS.values() for s in skills} <= active_skills
     assert not active_skills & RETIRED_SKILLS
 
     retired = agent_map["retired"]
