@@ -1,0 +1,50 @@
+{
+  "diagram-drawing-session-start": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node hooks/adapters/agy.mjs",
+        "timeout": 5
+      }
+    ]
+  },
+  "diagram-drawing-pre-tool-use": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        
+        "matcher": "write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node hooks/adapters/agy.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "diagram-drawing-post-tool-use": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node hooks/adapters/agy.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "diagram-drawing-stop": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node hooks/adapters/agy.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

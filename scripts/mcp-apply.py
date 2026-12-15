@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""mcp-apply — 全机本地 MCP 编译器与配置分发工具。
+"""mcp-apply — Lean v2 全机 MCP 编译器与配置分发工具。
 
-从 agent-map.yaml 的 mcps 段读取多客户端 MCP 配置，编译并分发到对应宿主客户端配置文件：
-  - Grok: ~/.grok/config.toml（受安全标记块 BEGIN/END 保护，绝不触碰块外配置）
-  - Claude Code: ~/.claude.json（受控合并 mcpServers 键，严格保留其他顶层字段与未受控服务）
-
-特性：
-  - 安全标记块保护与完整性检验（缺失 END 时拒绝写入）
-  - 凭据安全审计（敏感环境变量必须以 ${VAR} 或 Bearer ${VAR} 声明，明文直接退出码 2）
-  - 事务性写入：临时文件先行校验（tomli/json），原子替换（os.replace）
-  - 带时间戳备份与回滚机制（--apply 时生成 .bak-<timestamp>，--rollback 回滚最新备份）
-  - 幂等性与预检：--check（默认，0 一致，1 漂移）/ --apply / --rollback
+按规范 R32/R33/R34/R35/R57：
+- 仅从 `agent-map.yaml`（mcps）与 `registry.yaml`（mcp）读取声明，且只为 `codegraph`
+  生成全局临时配置（`stdio` + `codegraph serve --mcp`）。
+- `context7` 由官方 Marketplace 管理，永不生成自定义包装（R34）。
+- 明确禁止 SSE：`type: "sse"`、`transport: "sse"`、`serverUrl` 与 `/sse` 端点。
+- 分发目标：
+  - Grok: `~/.grok/config.toml`（受安全标记块 BEGIN/END 保护，绝不触碰块外配置）
+  - Claude Code: `~/.claude.json`（受控合并 mcpServers 键，保留其他顶层字段与未受控服务）
+- `--check` 校验仓库声明与目标配置（默认只读，仓库声明合规即通过；`--strict` 可在存在
+  目标配置漂移时返回 1）；`--apply` 原子写入并保留带时间戳备份；`--rollback` 回滚最新备份。
 """
 
 from __future__ import annotations
@@ -29,13 +29,27 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "agent-map.yaml"
+REGISTRY = ROOT / "registry.yaml"
 
 GROK_CONFIG_PATH = Path.home() / ".grok" / "config.toml"
 CLAUDE_CONFIG_PATH = Path.home() / ".claude.json"
 
 BEGIN_MARKER = "# BEGIN dc-farm mcp"
-HEADER_COMMENT = "# Managed by dc-skills mcp-apply. DO NOT EDIT THIS BLOCK MANUALLY."
+HEADER_COMMENT = "# Managed by agent-plugins mcp-apply. DO NOT EDIT THIS BLOCK MANUALLY."
 END_MARKER = "# END dc-farm mcp"
+
+MANAGED_MCP_NAMES = frozenset({"codegraph"})
+OFFICIAL_MCP_NAMES = frozenset({"context7"})
+ALLOWED_MCP_NAMES = MANAGED_MCP_NAMES | OFFICIAL_MCP_NAMES
+RETIRED_MCP_NAMES = frozenset({
+    "keenable", "vision", "browser", "zai-web-search", "zai-vision", "github", "tasks",
+})
+EXPECTED_CODEGRAPH = {
+    "scope": "global_temporary",
+    "transport": "stdio",
+    "command": "codegraph",
+    "args": ["serve", "--mcp"],
+}
 
 SENSITIVE_KEY_PATTERN = re.compile(
     r"(?i)(key|secret|token|password|auth|credential|api_key|access_token)"
@@ -43,9 +57,36 @@ SENSITIVE_KEY_PATTERN = re.compile(
 SAFE_ENV_VAR_PATTERN = re.compile(r"^(Bearer\s+)?\$\{[A-Za-z0-9_]+\}$")
 
 
+class McpPolicyError(ValueError):
+    """MCP 策略违规（SSE、context7 自定义包装、退役服务等）。"""
+
+
+def _contains_sse_endpoint(value: str) -> bool:
+    lowered = value.lower()
+    return "/sse" in lowered
+
+
+def assert_no_forbidden_transport(node: Any, where: str = "mcp") -> None:
+    """递归拒绝 SSE 相关字段（R35）：type/transport=sse、serverUrl、/sse 端点。"""
+    if isinstance(node, Mapping):
+        for key, value in node.items():
+            key_l = str(key).lower()
+            if key_l == "serverurl":
+                raise McpPolicyError(f"{where}: 禁止使用 serverUrl 字段（R35）")
+            if key_l in ("type", "transport") and isinstance(value, str) and value.lower() == "sse":
+                raise McpPolicyError(f"{where}: 禁止使用 SSE 传输（type/transport: sse，R35）")
+            if isinstance(value, str) and _contains_sse_endpoint(value):
+                raise McpPolicyError(f"{where}: 禁止使用 /sse 端点: {value!r}（R35）")
+            assert_no_forbidden_transport(value, f"{where}.{key}")
+    elif isinstance(node, (list, tuple)):
+        for index, item in enumerate(node):
+            assert_no_forbidden_transport(item, f"{where}[{index}]")
+    elif isinstance(node, str) and _contains_sse_endpoint(node):
+        raise McpPolicyError(f"{where}: 禁止使用 /sse 端点: {node!r}（R35）")
+
+
 def validate_credential_safety(mcp_name: str, config: Mapping[str, Any]) -> None:
     """检查 MCP 配置中的敏感字段，发现明文凭据直接以退出码 2 退出。"""
-    # 检查 headers
     headers = config.get("headers") or {}
     if isinstance(headers, dict):
         for k, v in headers.items():
@@ -59,7 +100,6 @@ def validate_credential_safety(mcp_name: str, config: Mapping[str, Any]) -> None
                         )
                         sys.exit(2)
 
-    # 检查 env
     env = config.get("env") or {}
     if isinstance(env, dict):
         for k, v in env.items():
@@ -74,17 +114,107 @@ def validate_credential_safety(mcp_name: str, config: Mapping[str, Any]) -> None
                         sys.exit(2)
 
 
+def validate_mcp_policy(
+    manifest_data: Mapping[str, Any],
+    registry_data: Mapping[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """校验 agent-map.yaml / registry.yaml 的 MCP 声明，返回唯一受控的 codegraph 配置。"""
+    mcps = manifest_data.get("mcps")
+    if not isinstance(mcps, Mapping):
+        raise McpPolicyError("agent-map.yaml 缺少 mcps 映射")
+
+    unknown = set(mcps) - ALLOWED_MCP_NAMES
+    if unknown:
+        retired = sorted(set(mcps) & RETIRED_MCP_NAMES)
+        detail = f"（含退役 MCP: {retired}）" if retired else ""
+        raise McpPolicyError(f"agent-map.yaml 含未保留 MCP: {sorted(unknown)}{detail}（R32）")
+    if "codegraph" not in mcps:
+        raise McpPolicyError("agent-map.yaml 必须保留 codegraph 全局临时声明（R33）")
+
+    assert_no_forbidden_transport(dict(mcps), "agent-map.mcps")
+
+    codegraph = mcps.get("codegraph")
+    if not isinstance(codegraph, Mapping):
+        raise McpPolicyError("agent-map.yaml 的 mcps.codegraph 必须为映射")
+    for key, expected in EXPECTED_CODEGRAPH.items():
+        if codegraph.get(key) != expected:
+            raise McpPolicyError(
+                f"codegraph 声明不符合全局临时 stdio 契约: {key}={codegraph.get(key)!r}，期望 {expected!r}"
+            )
+    if codegraph.get("plugin") is not None:
+        raise McpPolicyError("codegraph 必须保持全局临时保留，不得绑定插件（plugin: null，R33）")
+    forbidden_codegraph_keys = {"type", "url", "serverUrl", "headers", "plugin"}
+    extra = (set(codegraph) - set(EXPECTED_CODEGRAPH) - {"plugin"}) & forbidden_codegraph_keys
+    if extra:
+        raise McpPolicyError(f"codegraph 声明含非法字段: {sorted(extra)}")
+    if codegraph.get("type") == "sse":
+        raise McpPolicyError("codegraph 禁止 SSE（R35）")
+
+    context7 = mcps.get("context7")
+    if context7 is not None:
+        if not isinstance(context7, Mapping):
+            raise McpPolicyError("agent-map.yaml 的 mcps.context7 必须为映射")
+        if context7.get("managed_by") != "official_marketplace":
+            raise McpPolicyError("context7 必须由官方 Marketplace 管理（managed_by: official_marketplace，R34）")
+        if context7.get("plugin") is not None:
+            raise McpPolicyError("context7 不属于任何本地插件（plugin: null，R34）")
+        wrapper_keys = {
+            "command", "args", "transport", "type", "url", "serverUrl", "env", "headers", "clients",
+        } & set(context7)
+        if wrapper_keys:
+            raise McpPolicyError(
+                f"不得为 context7 生成自定义包装或本地配置: {sorted(wrapper_keys)}（R34）"
+            )
+
+    if registry_data is not None:
+        reg_mcp = registry_data.get("mcp") or []
+        if not isinstance(reg_mcp, list):
+            raise McpPolicyError("registry.yaml 的 mcp 必须为列表")
+        reg_names = [entry.get("name") for entry in reg_mcp if isinstance(entry, Mapping)]
+        bad = set(reg_names) - ALLOWED_MCP_NAMES
+        if bad:
+            raise McpPolicyError(f"registry.yaml 含未保留 MCP: {sorted(bad)}（R32）")
+        if len(reg_names) != len(set(reg_names)):
+            raise McpPolicyError("registry.yaml 的 mcp 存在重复条目")
+        assert_no_forbidden_transport(reg_mcp, "registry.mcp")
+        if "codegraph" not in reg_names:
+            raise McpPolicyError("registry.yaml 必须保留 codegraph 健康断言（R57）")
+
+    managed = {
+        "codegraph": {
+            "transport": "stdio",
+            "command": str(codegraph["command"]),
+            "args": list(codegraph["args"]),
+            "enabled": True,
+        }
+    }
+    return managed
+
+
+def _filter_managed(mcps: Mapping[str, Any]) -> dict[str, Any]:
+    """context7 永远不进入受控生成集合；其他声明透传供底层渲染函数单测使用。"""
+    return {name: cfg for name, cfg in mcps.items() if name not in OFFICIAL_MCP_NAMES}
+
+
 def render_grok_toml_block(grok_mcps: Mapping[str, Any]) -> str:
     """根据目标 MCP 生成 Grok config.toml 中的安全标记块。"""
     lines: list[str] = [BEGIN_MARKER, HEADER_COMMENT]
-    for name, cfg in sorted(grok_mcps.items()):
+    filtered = _filter_managed(grok_mcps)
+    assert_no_forbidden_transport(filtered, "grok.mcp")
+    for name, cfg in sorted(filtered.items()):
+        if name in OFFICIAL_MCP_NAMES:
+            continue
         lines.append(f"[mcp_servers.{name}]")
-        transport = cfg.get("transport", "stdio")
+        transport = str(cfg.get("transport", "stdio"))
+        if transport == "sse":
+            raise ValueError(f"MCP {name}: 禁止 SSE 传输（R35）")
         emit = cfg.get("emit", "full")
         enabled = False if emit == "disabled" else bool(cfg.get("enabled", True))
 
-        if transport in ("http", "sse"):
+        if transport in ("http", "streamable-http"):
             url = cfg.get("url", "")
+            if isinstance(url, str) and _contains_sse_endpoint(url):
+                raise ValueError(f"MCP {name}: 禁止 /sse 端点（R35）")
             lines.append(f'url = "{url}"')
         else:
             command = cfg.get("command", "")
@@ -129,15 +259,14 @@ def update_grok_config(current_content: str, grok_mcps: Mapping[str, Any]) -> tu
             "Grok 配置文件标记块损坏：检测到 BEGIN 或 END 单侧缺失，拒绝继续操作以防配置损毁！"
         )
 
+    managed_mcps = _filter_managed(grok_mcps)
     # 如果没有需要管理的 grok mcp，且原来没有标记块，则无变动
-    if not grok_mcps and not has_begin:
+    if not managed_mcps and not has_begin:
         return current_content, False
 
-    # 生成期望块（如果没有要管理的 mcp，则期望块为空字符串）
-    expected_block = render_grok_toml_block(grok_mcps) if grok_mcps else ""
+    expected_block = render_grok_toml_block(managed_mcps) if managed_mcps else ""
 
     if has_begin:
-        # 替换已有标记块
         pattern = re.compile(
             rf"{re.escape(BEGIN_MARKER)}[\s\S]*?{re.escape(END_MARKER)}\r?\n?",
             re.MULTILINE,
@@ -147,7 +276,6 @@ def update_grok_config(current_content: str, grok_mcps: Mapping[str, Any]) -> tu
         else:
             new_content = pattern.sub("", current_content)
     else:
-        # 首次插入：追加到文件末尾
         prefix = current_content
         if prefix and not prefix.endswith("\n"):
             prefix += "\n"
@@ -155,15 +283,17 @@ def update_grok_config(current_content: str, grok_mcps: Mapping[str, Any]) -> tu
             prefix += "\n"
         new_content = prefix + expected_block + "\n"
 
-    # 规范化多余空行
     return new_content, (new_content != current_content)
 
 
 def build_claude_server_entry(cfg: Mapping[str, Any]) -> dict[str, Any]:
-    """为 Claude .claude.json 构建单一 MCP 服务条目。"""
-    transport = cfg.get("transport", "stdio")
+    """为 Claude .claude.json 构建单一 MCP 服务条目（禁止 SSE / serverUrl）。"""
+    assert_no_forbidden_transport(dict(cfg), "claude.mcp")
+    transport = str(cfg.get("transport", "stdio"))
+    if transport == "sse":
+        raise ValueError("禁止 SSE 传输（R35）")
     entry: dict[str, Any] = {}
-    if transport in ("http", "sse"):
+    if transport in ("http", "streamable-http"):
         entry["type"] = transport
         entry["url"] = cfg.get("url", "")
         headers = cfg.get("headers")
@@ -184,22 +314,17 @@ def update_claude_config(
     current_data: dict[str, Any],
     claude_mcps: Mapping[str, Any],
 ) -> tuple[dict[str, Any], bool]:
-    """更新 Claude .claude.json 字典。返回 (新数据字典, 是否发生变更)。
-
-    受控合并契约：
-      - mcpServers 中属于 claude_mcps 的受控键被更新/添加；
-      - 若某受控键不再存在于 claude_mcps，但曾被本工具标记记录（或在此次清单中未列入但 clients 移除），
-        此处严格以受控清单管理：保留其他非受控键，仅对受控键进行精确增量/覆盖。
-    """
+    """更新 Claude .claude.json 字典。返回 (新数据字典, 是否发生变更)。"""
     new_data = dict(current_data)
     servers = dict(new_data.get("mcpServers") or {})
     changed = False
 
     for name, cfg in claude_mcps.items():
+        if name in OFFICIAL_MCP_NAMES:
+            continue  # context7 由官方 Marketplace 管理，绝不生成自定义包装（R34）
         emit = cfg.get("emit", "full")
         enabled = False if emit == "disabled" else bool(cfg.get("enabled", True))
         if not enabled:
-            # 禁用状态：若已存在则移除或标记
             if name in servers:
                 del servers[name]
                 changed = True
@@ -234,7 +359,6 @@ def atomic_write(file_path: Path, content: str | bytes) -> None:
         else:
             tmp_path.write_bytes(content)
 
-        # 语法完整性自检
         if file_path.suffix == ".toml" or file_path.name.endswith(".toml"):
             with open(tmp_path, "rb") as f:
                 tomli.load(f)
@@ -276,12 +400,25 @@ def rollback_file(file_path: Path) -> bool:
     return True
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="全机本地 MCP 编译器与配置分发工具")
-    parser.add_argument("--check", action="store_true", help="检查漂移，不修改任何文件（默认）")
-    parser.add_argument("--apply", action="store_true", help="原子写入目标配置并保留带时间戳备份")
+def load_declarations() -> tuple[dict[str, Any], dict[str, Any]]:
+    manifest = yaml.safe_load(MANIFEST.read_text(encoding="utf-8")) or {}
+    registry = yaml.safe_load(REGISTRY.read_text(encoding="utf-8")) or {}
+    if not isinstance(manifest, dict) or not isinstance(registry, dict):
+        raise McpPolicyError("agent-map.yaml / registry.yaml 顶层必须为映射")
+    return manifest, registry
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Lean v2 全机 MCP 编译器与配置分发工具")
+    parser.add_argument("--check", action="store_true", help="只读校验仓库声明与目标配置（默认）")
+    parser.add_argument("--apply", action="store_true", help="原子写入 codegraph 目标配置并保留时间戳备份")
     parser.add_argument("--rollback", action="store_true", help="将目标配置回滚至最近一份备份")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="与 --check 联用：目标配置存在漂移时返回退出码 1",
+    )
+    args = parser.parse_args(argv)
 
     if args.rollback:
         rb_grok = rollback_file(GROK_CONFIG_PATH) if GROK_CONFIG_PATH.exists() else False
@@ -289,33 +426,25 @@ def main() -> None:
         print("回滚完成" if (rb_grok or rb_claude) else "未执行任何回滚")
         sys.exit(0)
 
-    # 默认模式为 check（dry-run）
     is_apply = bool(args.apply)
 
-    manifest_data = yaml.safe_load(MANIFEST.read_text(encoding="utf-8")) or {}
-    mcps_data = manifest_data.get("mcps") or {}
+    try:
+        manifest_data, registry_data = load_declarations()
+        managed_mcps = validate_mcp_policy(manifest_data, registry_data)
+    except (OSError, yaml.YAMLError, McpPolicyError) as err:
+        print(f"🚨 MCP 策略/声明校验失败: {err}", file=sys.stderr)
+        sys.exit(2)
 
-    # 1. 安全凭据检测
-    for name, cfg in mcps_data.items():
-        if isinstance(cfg, dict):
-            validate_credential_safety(name, cfg)
+    # 安全凭据检测（覆盖全部声明，包括 context7 元数据）
+    for name, cfg in (manifest_data.get("mcps") or {}).items():
+        if isinstance(cfg, Mapping):
+            validate_credential_safety(str(name), cfg)
 
-    # 2. 按目标受体分类
-    grok_mcps: dict[str, Any] = {}
-    claude_mcps: dict[str, Any] = {}
-
-    for name, cfg in mcps_data.items():
-        if not isinstance(cfg, dict):
-            continue
-        clients = cfg.get("clients") or []
-        if "grok" in clients:
-            grok_mcps[name] = cfg
-        if "claude" in clients:
-            claude_mcps[name] = cfg
-
+    # 只管理 codegraph；Grok 与 Claude 均受控
+    grok_mcps = dict(managed_mcps)
+    claude_mcps = dict(managed_mcps)
     drift_found = False
 
-    # 3. 检查 / 更新 Grok 配置
     if GROK_CONFIG_PATH.exists():
         grok_raw = GROK_CONFIG_PATH.read_text(encoding="utf-8")
         try:
@@ -332,13 +461,10 @@ def main() -> None:
             else:
                 print(f"[漂移] Grok 配置（{GROK_CONFIG_PATH}）存在漂移，需要同步")
         else:
-            print(f"[一致] Grok 配置（{GROK_CONFIG_PATH}）与清单一致")
+            print(f"[一致] Grok 配置（{GROK_CONFIG_PATH}）与 codegraph 声明一致")
     else:
-        if grok_mcps:
-            drift_found = True
-            print(f"[提示] Grok 配置文件不存在: {GROK_CONFIG_PATH}")
+        print(f"[跳过] Grok 配置文件不存在: {GROK_CONFIG_PATH}")
 
-    # 4. 检查 / 更新 Claude 配置
     if CLAUDE_CONFIG_PATH.exists():
         claude_raw = CLAUDE_CONFIG_PATH.read_text(encoding="utf-8")
         try:
@@ -358,22 +484,18 @@ def main() -> None:
             else:
                 print(f"[漂移] Claude 配置（{CLAUDE_CONFIG_PATH}）存在漂移，需要同步")
         else:
-            print(f"[一致] Claude 配置（{CLAUDE_CONFIG_PATH}）与清单一致")
+            print(f"[一致] Claude 配置（{CLAUDE_CONFIG_PATH}）与 codegraph 声明一致")
     else:
-        if claude_mcps:
-            drift_found = True
-            print(f"[提示] Claude 配置文件不存在: {CLAUDE_CONFIG_PATH}")
+        print(f"[跳过] Claude 配置文件不存在: {CLAUDE_CONFIG_PATH}")
 
     if not is_apply:
         if drift_found:
-            print("\n发现配置漂移（加 --apply 执行写入同步）")
-            sys.exit(1)
-        else:
-            print("\n全机 MCP 配置一致，无漂移")
-            sys.exit(0)
-    else:
-        print("\n全机 MCP 编译与分发完成")
+            print("\n发现目标配置漂移（加 --apply 执行写入同步）")
+            sys.exit(1 if args.strict else 0)
+        print("\nMCP 声明校验通过，全机 codegraph 配置一致")
         sys.exit(0)
+    print("\n全机 MCP 编译与分发完成")
+    sys.exit(0)
 
 
 if __name__ == "__main__":

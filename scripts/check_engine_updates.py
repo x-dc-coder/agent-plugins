@@ -9,8 +9,8 @@ check_engine_updates.py — 向后兼容薄壳
     skill-update-check --focus engines
 
 请优先使用新命令：
-    skill-update-check                  # 全量扫描（含 lark-cli / mmdc / keenable 等）
-    skill-update-check --focus engines  # 只看 paper-reader 引擎（= 本薄壳行为）
+    skill-update-check                  # 全量扫描五类监控源
+    skill-update-check --focus engines  # 只看引擎更新（= 本薄壳行为）
 """
 
 from __future__ import annotations

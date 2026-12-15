@@ -111,18 +111,18 @@ db-skill/.venv/
 # diagram-usecase-overview 缺 SKILL.md，仅有 scripts/，属半成品
 diagram-usecase-overview/
 
-# 归档目录（保留代码但不作为活动 skill）
-archive/
+# 归档目录（仅忽略仓库根 archive/；docs/plan/archive/ 受 Git 跟踪）
+/archive/
 
 # ──────────────────────────────────────────────────────────
-# 统一 SKILL 输出目录（运行期产物，不提交；规范见 docs/specs/OUTPUT.md）
+# 统一 SKILL 输出目录（运行期产物，不提交；规范见 docs/engineering/spec/0006-skill-output-convention.md）
 # ──────────────────────────────────────────────────────────
 
-# 统一产物树（OUTPUT.md C-1：<cwd>/skills-output/<族群>/<技能名>/<时间戳>/）——
-# 主库内运行的产物落此处，不提交；含 .work/ 中间产物与 .state/ 跨会话状态
+# 统一产物树（C-1：<cwd>/skills-output/<族群>/<技能名>/<时间戳>/）——
+# 仓库内运行的产物落此处，不提交；含 .work/ 中间产物与 .state/ 跨会话状态
 skills-output/
 
-# 旧规则遗留（OUTPUT.md 2026-09-24 大改前产生的目录；新产物不再产生，保留忽略以兼容存量）
+# 旧规则遗留（统一产物树大改前产生的目录；新产物不再产生，保留忽略以兼容存量）
 thesis-output/
 db-output/
 doc-output/
@@ -140,3 +140,6 @@ paper-analysis/
 
 # github-workflow shared ignore rules
 unified-search/data/
+
+# Command Code TUI 首次启动写入 worktree 的 taste 文件（0 字节也会出现）
+.commandcode/

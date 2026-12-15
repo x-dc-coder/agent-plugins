@@ -8,7 +8,7 @@
 4. 输出格式化结果表格或 JSON，为智能体团队派发子代理提供前置健康保障。
 
 执行约定：
-cd ~/projects/dc-skills && uv run python scripts/check_models.py [options]
+uv run python scripts/check_models.py [options]
 """
 
 from __future__ import annotations

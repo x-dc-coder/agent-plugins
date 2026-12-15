@@ -1,0 +1,40 @@
+{
+  "name": "agent-plugins",
+  "owner": {
+    "name": "x-dc"
+  },
+  "plugins": [
+    {
+      "name": "agent-infra",
+      "source": "./plugins/agent-infra",
+      "description": "Agent infrastructure management and gateway diagnostics.",
+      "version": "1.0.0",
+      "category": "infra",
+      "strict": true
+    },
+    {
+      "name": "diagram-drawing",
+      "source": "./plugins/diagram-drawing",
+      "description": "Generate and validate ER, module, sequence, and use case diagrams.",
+      "version": "1.0.0",
+      "category": "drawing",
+      "strict": true
+    },
+    {
+      "name": "dsh-plugin-dev",
+      "source": "./plugins/dsh-plugin-dev",
+      "description": "DSH plugin troubleshooting and UI optimization skills.",
+      "version": "1.0.0",
+      "category": "dsh",
+      "strict": true
+    },
+    {
+      "name": "task-hub",
+      "source": "./plugins/task-hub",
+      "description": "Personal task hub and cross-session task management.",
+      "version": "1.0.0",
+      "category": "productivity",
+      "strict": true
+    }
+  ]
+}

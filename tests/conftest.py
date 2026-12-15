@@ -1,7 +1,7 @@
 """tests/conftest.py — 动态脚本安全加载器与测试环境隔离 fixture。
 
 使用 SourceFileLoader 安全加载 scripts/ 目录下无 .py 后缀或带连字符的脚本，
-并提供隔离的 tmp_workspace fixture，防止对真实主库或用户 $HOME 产生副作用。
+并提供隔离的 sys.path 与 tmp 目录 fixture，防止对真实仓库或用户 HOME 产生副作用。
 """
 
 from __future__ import annotations
@@ -20,10 +20,9 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 
 def load_script_module(script_name: str, module_name: str | None = None, reload: bool = False) -> Any:
-    """基于 SourceFileLoader 安全动态加载 scripts/ 下的脚本（包括无后缀的 assets-doctor, skills-sync 等）。"""
+    """基于 SourceFileLoader 安全动态加载 scripts/ 下的脚本（包括无后缀的 assets-doctor, skills-sync, doctor 等）。"""
     script_path = SCRIPTS_DIR / script_name
     if not script_path.exists():
-        # 尝试带 .py 加载
         if not script_name.endswith(".py") and (SCRIPTS_DIR / f"{script_name}.py").exists():
             script_path = SCRIPTS_DIR / f"{script_name}.py"
         else:
@@ -77,6 +76,12 @@ def skills_sync(load_script):
 def assets_doctor(load_script):
     """加载 assets-doctor 模块。"""
     return load_script("assets-doctor", "assets_doctor")
+
+
+@pytest.fixture
+def doctor(load_script):
+    """加载 doctor 模块。"""
+    return load_script("doctor", "doctor")
 
 
 @pytest.fixture

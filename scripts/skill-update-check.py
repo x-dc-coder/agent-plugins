@@ -1,178 +1,85 @@
 #!/usr/bin/env python3
-"""
-skill-update-check.py
-SKILL 外部依赖「更新通道」统一扫描器（只读、零副作用、绝不执行升级）。
+"""skill-update-check.py — read-only multi-source update aggregator (Mode 1, R40-R46).
 
-设计原则（与 skill-doctor / skillctl 分工明确）：
-  - skill-doctor  → 有效性（能不能跑），零网络 <200ms
-  - 本工具        → 版本（有没有新版），只读网络，可 TTL 缓存
-  - skillctl      → 生命周期（增删改），只动本地文件
+Design:
+  - Local CLI + state.json ledger only; never upgrades, installs, or mutates monitored sources.
+  - Five monitored source types: github, mcp, external_skill, external_plugin, web.
+  - GitHub uses releases.atom first and commits/<branch>.atom as fallback (no anonymous REST API).
+  - Web sources use RSS/Atom first, then conditional HTTP + CSS selector normalized-text SHA-256.
+  - Each source is isolated: one failure yields status=error without aborting other sources.
+  - --no-network performs zero network calls (all sources are reported as skipped).
 
-通道（全部只读探测）：
-  npm      registry.npmjs.org 全量 versions 取最高 semver（防 latest tag 滞后误报）
-  pypi     pypi.org/pypi/<pkg>/json（paper-reader 引擎）
-  github   api.github.com/repos/<o>/<r>/releases/latest
-  self     无公开 registry 的自更新二进制：只报当前版本 + 官方升级方式
-  baseline 系统包（apt/nvm 管理）：不联网，仅与 环境依赖.md 登记值比对漂移
-
-用法：
-  skill-update-check                # 全量扫描
-  skill-update-check --json         # 机器可读
-  skill-update-check --focus engines  # 只看 paper-reader 引擎
-  skill-update-check --only lark-cli  # 只看单项
-  skill-update-check --no-network   # 离线：只报本地版本与登记漂移
+Usage:
+  uv run python scripts/skill-update-check.py --only-changed --format markdown
+  uv run python scripts/skill-update-check.py --only-changed --format json
+  uv run python scripts/skill-update-check.py --no-network
+  uv run python scripts/skill-update-check.py --state state.json --config sources.json
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import html as html_lib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
 from datetime import datetime
+from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 
 SKILLS_ROOT = Path(__file__).resolve().parent.parent
-# 2026-09-24 文档归类：环境依赖.md 移至 docs/arch/；保留根级回退兼容旧检出
-ENVIRONMENT_MD = SKILLS_ROOT / "docs" / "arch" / "环境依赖.md"
-if not ENVIRONMENT_MD.exists():
-    ENVIRONMENT_MD = SKILLS_ROOT / "环境依赖.md"
 
-# ── 依赖登记表（通道驱动；新增依赖只需在此加一行）────────────────────────────
-TRACKED_DEPS: list[dict] = [
-    # ── npm 全局包通道 ────────────────────────────────────────────────────
+STATE_SCHEMA_VERSION = 1
+USER_AGENT = "skill-update-check/2.0"
+VALID_STATUSES = ("updated", "unchanged", "error", "skipped")
+
+# Default ledger lives in the XDG state directory so normal runs keep the repo clean.
+def default_state_path() -> Path:
+    base = Path(os.environ.get("XDG_STATE_HOME") or "~/.local/state").expanduser()
+    return base / "dc-skills" / "update-check" / "state.json"
+
+
+# Default monitored sources use only retained capabilities (R32/R37/R38).
+DEFAULT_SOURCES: list[dict[str, Any]] = [
     {
-        "id": "lark-cli",
-        "skill": "lark-cli",
-        "bin": "lark-cli",
-        "channel": "npm",
-        "pkg": "@larksuite/cli",
-        "upgrade": "lark-cli update   或   npm i -g @larksuite/cli",
-        "notes": "飞书全家桶 28 域底座，模型目录强依赖",
-    },
-    {
-        "id": "mmdc",
-        "skill": "diagram",
-        "bin": "mmdc",
-        "channel": "npm",
-        "pkg": "@mermaid-js/mermaid-cli",
-        "upgrade": "npm i -g @mermaid-js/mermaid-cli",
-        "notes": "diagram sequence 类渲染",
-    },
-    # ── GitHub Releases 通道 ─────────────────────────────────────────────
-    {
-        "id": "keenable",
-        "skill": "unified-search",
-        "bin": "keenable",
-        "channel": "github",
-        "repo": "keenableai/keenable-cli",
-        "upgrade": "重跑官方 installer（见 unified-search/references/keenable-setup.md）",
-        "notes": "unified-search 的 keenable 源硬依赖",
-    },
-    # ── PyPI 通道（paper-reader 双引擎）───────────────────────────────────
-    {
-        "id": "marker-pdf",
-        "skill": "paper-reader",
-        "bin": None,
-        "channel": "pypi",
-        "pkg": "marker-pdf",
-        "venv": "paper-reader/venvs/marker",
-        "dist": "marker_pdf",
-        "upgrade": "uv pip install --python paper-reader/venvs/marker/bin/python marker-pdf==<version>",
-        "notes": "学术 PDF 解析引擎（双引擎之一）",
-    },
-    {
-        "id": "mineru",
-        "skill": "paper-reader",
-        "bin": None,
-        "channel": "pypi",
-        "pkg": "mineru",
-        "venv": "paper-reader/venvs/mineru",
-        "dist": "mineru",
-        "upgrade": "uv pip install --python paper-reader/venvs/mineru/bin/python mineru==<version>",
-        "notes": "版面分析与公式提取引擎（双引擎之一）",
-    },
-    # ── 自更新二进制通道（无公开 registry）───────────────────────────────
-    {
-        "id": "officecli",
-        "skill": "officecli",
-        "bin": "officecli",
-        "channel": "self",
-        "upgrade": "curl -fsSL https://d.officecli.ai/install.sh | bash",
-        "notes": "docx/xlsx/pptx 处理；无公开版本 API，只能查官方安装脚本",
-    },
-    {
-        "id": "codegraph",
-        "skill": "（工具）代码知识图谱 / MCP",
-        "bin": "codegraph",
-        "channel": "github",
+        "id": "github:colbymchenry/codegraph",
+        "type": "github",
         "repo": "colbymchenry/codegraph",
-        "upgrade": "codegraph upgrade",
-        "notes": "符号级代码索引与调用图；Claude Code 侧已挂 MCP，DSH 侧见 cordis.patch.yml",
+        "branch": "main",
     },
     {
-        "id": "mdlineage",
-        "skill": "（工具）Markdown 知识库校验与治理 / MCP",
-        "bin": "mdlineage",
-        "channel": "baseline",
-        "upgrade": "cd ~/projects/md-lineage && npm run build && (cd packages/cli && npm link)",
-        "notes": "Markdown 知识库元数据/关系校验、变更影响分析与 MCP 服务",
+        "id": "mcp:mmdc",
+        "type": "mcp",
+        "registry": "npm",
+        "package": "@mermaid-js/mermaid-cli",
     },
-    # ── 基线比对通道（系统包，不联网）────────────────────────────────────
-    {"id": "uv", "skill": "全部 Python 技能", "bin": "uv", "channel": "baseline",
-     "upgrade": "uv self update"},
-    {"id": "gh", "skill": "git-master", "bin": "gh", "channel": "baseline",
-     "upgrade": "见官方安装文档"},
-    {"id": "git", "skill": "全部（git 为基座）", "bin": "git", "channel": "baseline",
-     "upgrade": "sudo apt update && sudo apt install git"},
-    {"id": "node", "skill": "drawio-xml / lark-cli / diagram", "bin": "node", "channel": "baseline",
-     "baseline_key": "node / npx", "upgrade": "nvm install --lts"},
-    {"id": "graph-easy", "skill": "diagram（draft 类）", "bin": "graph-easy", "channel": "baseline",
-     "upgrade": "sudo apt install libgraph-easy-perl graphviz"},
-    {"id": "mysql", "skill": "db-skill", "bin": "mysql", "channel": "baseline",
-     "upgrade": "系统包 / 容器"},
-    {"id": "python3", "skill": "脚本运行（uv 环境内）", "bin": "python3", "channel": "baseline",
-     "upgrade": "系统包"},
 ]
 
 SEMVER_RE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
 
+SECRET_KEY_RE = re.compile(
+    r"(?i)(^|[_-])(token|secret|password|passwd|api[_-]?key|apikey|auth|authorization|"
+    r"cookie|session|signature|sig|credential|private[_-]?key)([_-]|$)"
+)
 
-# ══ 网络层（只读，直连失败自动回退本机代理）══════════════════════════════════
-
-def _openers() -> list[urllib.request.OpenerDirector]:
-    """返回可用的 opener 列表：优先环境代理/直连，回退本机 7890 代理。"""
-    candidates: list[dict | None] = []
-    env_proxy = os.environ.get("https_proxy") or os.environ.get("http_proxy")
-    if env_proxy:
-        candidates.append({"http": env_proxy, "https": env_proxy})
-    candidates.append(None)  # 直连
-    candidates.append({"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"})
-    return [urllib.request.build_opener(urllib.request.ProxyHandler(p)) for p in candidates]
+# Values expanded from ${ENV_VAR} in request headers are remembered so they can be redacted.
+_RUNTIME_SECRETS: set[str] = set()
 
 
-def fetch_json(url: str, timeout: int = 8) -> dict:
-    """只读 GET JSON；直连/代理依次尝试，全失败抛最后一次异常。"""
-    last_err: Exception | None = None
-    for opener in _openers():
-        req = urllib.request.Request(url, headers={"User-Agent": "skill-update-check/1.0"})
-        try:
-            with opener.open(req, timeout=timeout) as resp:
-                if resp.status == 200:
-                    return json.loads(resp.read().decode("utf-8"))
-        except Exception as e:  # noqa: BLE001 - 逐通道降级
-            last_err = e
-    raise last_err if last_err else RuntimeError("no opener succeeded")
-
-
-# ══ 版本解析与比较 ══════════════════════════════════════════════════════════
+# ══ Version helpers (preserved semver helpers) ═══════════════════════════════
 
 def parse_semver(text: str) -> tuple[int, int, int] | None:
-    """从任意版本字符串提取 (major, minor, patch)。"""
+    """Extract (major, minor, patch) from an arbitrary version string."""
     m = SEMVER_RE.search(text or "")
     if not m:
         return None
@@ -187,7 +94,7 @@ def is_newer(candidate: str, current: str) -> bool:
 
 
 def highest_semver(versions: list[str]) -> str | None:
-    """从版本列表中取最高版本（忽略 prerelease 复杂度，取数值最大）。"""
+    """Return the highest numeric semver in a version list."""
     best, best_key = None, None
     for v in versions:
         key = parse_semver(v)
@@ -198,270 +105,1381 @@ def highest_semver(versions: list[str]) -> str | None:
     return best
 
 
-# ══ 本地版本探测 ════════════════════════════════════════════════════════════
+# ══ Secret redaction (R46) ══════════════════════════════════════════════════
 
-def probe_bin_version(bin_name: str, timeout: int = 5) -> str | None:
-    """运行 <bin> --version 并返回含版本号的那一行（失败返回 None）。
+def _sensitive_env_values() -> list[str]:
+    values = set(_RUNTIME_SECRETS)
+    for name, value in os.environ.items():
+        if value and len(value) >= 4 and SECRET_KEY_RE.search(name):
+            values.add(value)
+    return sorted(values, key=len, reverse=True)
 
-    注意：部分工具（如 graph-easy）打印版本后以非 0 退出码结束，
-    因此只要能提取到版本号即视为有效，不强制 returncode == 0。
-    """
-    for args in (["--version"], ["-V"], ["version"]):
+
+def redact_secrets(text: Any) -> str:
+    """Remove tokens, cookies, auth headers, URL credentials, and env secret values."""
+    out = "" if text is None else str(text)
+    if not out:
+        return out
+    for value in _sensitive_env_values():
+        out = out.replace(value, "[REDACTED]")
+    # Bearer / Basic credentials
+    out = re.sub(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+", r"\1 [REDACTED]", out)
+    # Cookie / API-key style headers
+    out = re.sub(
+        r"(?i)\b(cookie|set-cookie|x-api-key)\s*:\s*[^\r\n]+",
+        r"\1: [REDACTED]",
+        out,
+    )
+    # Authorization headers not already normalized to Bearer/Basic [REDACTED]
+    out = re.sub(
+        r"(?i)\b(authorization|proxy-authorization)\s*:\s*"
+        r"(?!Bearer \[REDACTED\]|Basic \[REDACTED\]|\[REDACTED\])[^\r\n]+",
+        r"\1: [REDACTED]",
+        out,
+    )
+    # Sensitive query/form parameters
+    out = re.sub(
+        r"(?i)([?&;,]|\s|^)(token|access_token|refresh_token|api_key|apikey|key|secret|"
+        r"password|passwd|auth|authorization|signature|sig|cookie|session|code)=([^&\s;,]*)",
+        r"\1\2=[REDACTED]",
+        out,
+    )
+    # URL userinfo credentials
+    out = re.sub(r"(https?://)([^/@\s]+)@", r"\1[REDACTED]@", out)
+    return out
+
+
+def sanitize_url(url: Any) -> str:
+    """Return a public-safe URL with userinfo and sensitive query values redacted."""
+    if not url:
+        return ""
+    raw = str(url)
+    try:
+        parts = urllib.parse.urlsplit(raw)
+        netloc = parts.netloc
+        if "@" in netloc:
+            netloc = "[REDACTED]@" + netloc.rsplit("@", 1)[-1]
+        query_pairs = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        safe_pairs: list[tuple[str, str]] = []
+        for k, v in query_pairs:
+            if SECRET_KEY_RE.search(k) or k.lower() in {
+                "token", "access_token", "refresh_token", "api_key", "apikey",
+                "key", "secret", "password", "passwd", "auth", "signature",
+                "sig", "cookie", "session", "code",
+            }:
+                safe_pairs.append((k, "[REDACTED]"))
+            else:
+                safe_pairs.append((k, v))
+        cleaned = urllib.parse.urlunsplit(
+            (parts.scheme, netloc, parts.path, urllib.parse.urlencode(safe_pairs), "")
+        )
+        return redact_secrets(cleaned)
+    except Exception:
+        return redact_secrets(raw)
+
+
+# ══ Network layer (read-only, proxy fallback preserved) ═════════════════════
+
+@dataclass
+class HttpResult:
+    status: int
+    body: str = ""
+    etag: str | None = None
+    headers: dict[str, str] = field(default_factory=dict)
+
+
+def _openers() -> list[urllib.request.OpenerDirector]:
+    """Return openers: env proxy / direct first, then local 7890 proxy fallback."""
+    candidates: list[dict[str, str] | None] = []
+    env_proxy = (
+        os.environ.get("https_proxy")
+        or os.environ.get("HTTPS_PROXY")
+        or os.environ.get("http_proxy")
+        or os.environ.get("HTTP_PROXY")
+    )
+    if env_proxy:
+        candidates.append({"http": env_proxy, "https": env_proxy})
+    candidates.append(None)  # direct
+    candidates.append({"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"})
+    return [urllib.request.build_opener(urllib.request.ProxyHandler(p)) for p in candidates]
+
+
+def http_get(
+    url: str,
+    *,
+    etag: str | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: float = 8,
+) -> HttpResult:
+    """Read-only GET with optional If-None-Match. Returns 304 results instead of raising."""
+    req_headers = {"User-Agent": USER_AGENT}
+    if headers:
+        req_headers.update({str(k): str(v) for k, v in headers.items()})
+    if etag:
+        req_headers["If-None-Match"] = etag
+
+    last_err: Exception | None = None
+    for opener in _openers():
+        req = urllib.request.Request(url, headers=req_headers, method="GET")
         try:
-            r = subprocess.run([bin_name, *args], capture_output=True, text=True,
-                               timeout=timeout, encoding="utf-8", errors="replace")
-        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-            return None
-        out = (r.stdout or r.stderr or "").strip()
-        if not out:
+            with opener.open(req, timeout=timeout) as resp:
+                raw = resp.read()
+                resp_headers = getattr(resp, "headers", None)
+                return HttpResult(
+                    status=int(getattr(resp, "status", 200) or 200),
+                    body=raw.decode("utf-8", errors="replace"),
+                    etag=(resp_headers.get("ETag") if resp_headers else None),
+                    headers={str(k): str(v) for k, v in (resp_headers.items() if resp_headers else [])},
+                )
+        except urllib.error.HTTPError as exc:
+            if exc.code == 304:
+                resp_headers = getattr(exc, "headers", None)
+                return HttpResult(
+                    status=304,
+                    body="",
+                    etag=(resp_headers.get("ETag") if resp_headers else etag) or etag,
+                    headers={str(k): str(v) for k, v in (resp_headers.items() if resp_headers else [])},
+                )
+            last_err = exc
+        except Exception as exc:  # noqa: BLE001 - try next opener / proxy fallback
+            last_err = exc
+    raise last_err if last_err is not None else RuntimeError("no opener succeeded")
+
+
+def fetch_json(url: str, timeout: float = 8) -> Any:
+    """Compatibility helper: read-only GET JSON."""
+    resp = http_get(url, timeout=timeout)
+    if resp.status != 200:
+        raise RuntimeError(f"HTTP {resp.status}")
+    return json.loads(resp.body)
+
+
+ENV_REF_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _expand_env(value: Any) -> str:
+    def repl(match: re.Match[str]) -> str:
+        secret = os.environ.get(match.group(1), "")
+        if secret:
+            _RUNTIME_SECRETS.add(secret)
+        return secret
+
+    return ENV_REF_RE.sub(repl, str(value))
+
+
+def _build_headers(source: dict[str, Any]) -> dict[str, str]:
+    """Build per-source headers. Header values are never emitted in output or state."""
+    headers = {
+        "Accept": "application/atom+xml, application/xml, application/json, text/html, */*;q=0.8",
+    }
+    raw = source.get("headers")
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            headers[str(key)] = _expand_env(value)
+    token_env = source.get("token_env") or source.get("auth_token_env")
+    if token_env:
+        token = os.environ.get(str(token_env), "")
+        if token:
+            _RUNTIME_SECRETS.add(token)
+            headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+# ══ Atom / RSS parsing and HTML selector extraction ═════════════════════════
+
+def _local_name(tag: Any) -> str:
+    text = str(tag or "")
+    if "}" in text:
+        return text.rsplit("}", 1)[-1].lower()
+    return text.lower()
+
+
+def _child_text(element: ET.Element, names: set[str]) -> str:
+    for child in list(element):
+        if _local_name(child.tag) not in names:
             continue
-        for line in out.splitlines():
-            if SEMVER_RE.search(line):
-                return line.strip()
-        if r.returncode == 0:
-            return out.splitlines()[0].strip()
+        text = (child.text or "").strip()
+        if text:
+            return text
+        href = (child.attrib.get("href") or "").strip()
+        if href:
+            return href
+    return ""
+
+
+def parse_feed(xml_text: str) -> list[dict[str, str]]:
+    """Parse Atom entries or RSS items into normalized dictionaries."""
+    root = ET.fromstring(xml_text)
+    entries: list[dict[str, str]] = []
+    for element in root.iter():
+        if _local_name(element.tag) not in ("entry", "item"):
+            continue
+        entries.append(
+            {
+                "title": _child_text(element, {"title"}),
+                "id": _child_text(element, {"id", "guid"}),
+                "link": _child_text(element, {"link"}),
+                "updated": _child_text(element, {"updated", "published", "pubdate", "date"}),
+                "summary": _child_text(element, {"summary", "description", "content"}),
+            }
+        )
+    return entries
+
+
+def parse_atom(xml_text: str) -> list[dict[str, str]]:
+    """Atom parsing entry point (also accepts RSS for convenience)."""
+    return parse_feed(xml_text)
+
+
+class _HtmlNode:
+    __slots__ = ("tag", "attrs", "children", "parent")
+
+    def __init__(self, tag: str, attrs: dict[str, str], parent: "_HtmlNode | None") -> None:
+        self.tag = tag
+        self.attrs = attrs
+        self.children: list[_HtmlNode | str] = []
+        self.parent = parent
+
+
+VOID_TAGS = {
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+}
+SKIP_TEXT_TAGS = {"script", "style", "noscript", "template"}
+BLOCK_TAGS = {
+    "address", "article", "aside", "blockquote", "br", "dd", "div", "dl", "dt",
+    "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3",
+    "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre",
+    "section", "table", "td", "th", "tr", "ul",
+}
+
+
+class _TreeParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.root = _HtmlNode("#document", {}, None)
+        self._stack: list[_HtmlNode] = [self.root]
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        node = _HtmlNode(
+            tag.lower(),
+            {str(k).lower(): (v or "") for k, v in attrs},
+            self._stack[-1],
+        )
+        self._stack[-1].children.append(node)
+        if node.tag not in VOID_TAGS:
+            self._stack.append(node)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        node = _HtmlNode(
+            tag.lower(),
+            {str(k).lower(): (v or "") for k, v in attrs},
+            self._stack[-1],
+        )
+        self._stack[-1].children.append(node)
+
+    def handle_endtag(self, tag: str) -> None:
+        closing = tag.lower()
+        for idx in range(len(self._stack) - 1, 0, -1):
+            if self._stack[idx].tag == closing:
+                del self._stack[idx:]
+                break
+
+    def handle_data(self, data: str) -> None:
+        if data:
+            self._stack[-1].children.append(data)
+
+
+def parse_html(html_text: str) -> _HtmlNode:
+    parser = _TreeParser()
+    parser.feed(html_text or "")
+    parser.close()
+    return parser.root
+
+
+def _split_selector_list(selector: str) -> list[str]:
+    groups: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    quote: str | None = None
+    for ch in selector:
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "\"'":
+            quote = ch
+            buf.append(ch)
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth = max(0, depth - 1)
+        if ch == "," and depth == 0:
+            groups.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    groups.append("".join(buf))
+    return [g.strip() for g in groups if g.strip()]
+
+
+def _selector_parts(selector: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    quote: str | None = None
+    for ch in selector:
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "\"'":
+            quote = ch
+            buf.append(ch)
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth = max(0, depth - 1)
+        if ch.isspace() and depth == 0:
+            if buf:
+                parts.append("".join(buf))
+                buf = []
+        else:
+            buf.append(ch)
+    if buf:
+        parts.append("".join(buf))
+    return parts
+
+
+def _matches_simple(node: _HtmlNode, simple: str) -> bool:
+    if node.tag == "#document":
+        return False
+    if simple == "*":
+        return True
+    match = re.match(r"^([a-zA-Z][\w-]*|\*)?", simple)
+    tag = match.group(1) if match else None
+    pos = match.end() if match else 0
+    if tag and tag != "*" and node.tag != tag.lower():
+        return False
+    rest = simple[pos:]
+    idx = 0
+    while idx < len(rest):
+        ch = rest[idx]
+        if ch in ".#":
+            m = re.match(r"[.#]([\w-]+)", rest[idx:])
+            if not m:
+                return False
+            value = m.group(1)
+            if ch == "#":
+                if node.attrs.get("id") != value:
+                    return False
+            else:
+                classes = set(node.attrs.get("class", "").split())
+                if value not in classes:
+                    return False
+            idx += m.end()
+        elif ch == "[":
+            end = rest.find("]", idx)
+            if end == -1:
+                return False
+            body = rest[idx + 1 : end].strip()
+            if "=" in body:
+                key, value = body.split("=", 1)
+                key = key.strip().lower()
+                value = value.strip().strip("\"'")
+                if node.attrs.get(key) != value:
+                    return False
+            else:
+                if body.lower() not in node.attrs:
+                    return False
+            idx = end + 1
+        elif ch.isspace():
+            idx += 1
+        else:
+            return False
+    return True
+
+
+def _iter_nodes(root: _HtmlNode):
+    yield root
+    for child in root.children:
+        if isinstance(child, _HtmlNode):
+            yield from _iter_nodes(child)
+
+
+def select_nodes(root: _HtmlNode, selector: str) -> list[_HtmlNode]:
+    matched: list[_HtmlNode] = []
+    seen: set[int] = set()
+    for group in _split_selector_list(selector):
+        parts = _selector_parts(group)
+        if not parts:
+            continue
+        for node in _iter_nodes(root):
+            if not _matches_simple(node, parts[-1]):
+                continue
+            ok = True
+            ancestor: _HtmlNode | None = node.parent
+            for part in reversed(parts[:-1]):
+                while ancestor is not None and not _matches_simple(ancestor, part):
+                    ancestor = ancestor.parent
+                if ancestor is None:
+                    ok = False
+                    break
+                ancestor = ancestor.parent
+            if ok and id(node) not in seen:
+                seen.add(id(node))
+                matched.append(node)
+    return matched
+
+
+def _node_text(node: _HtmlNode | str) -> str:
+    if isinstance(node, str):
+        return node
+    if node.tag in SKIP_TEXT_TAGS:
+        return ""
+    pieces: list[str] = []
+    for child in node.children:
+        if isinstance(child, str):
+            pieces.append(child)
+        else:
+            text = _node_text(child)
+            if child.tag in BLOCK_TAGS:
+                pieces.append(f" {text} ")
+            else:
+                pieces.append(text)
+    return "".join(pieces)
+
+
+TIMESTAMP_RE = re.compile(
+    r"\b\d{4}[-/]\d{1,2}[-/]\d{1,2}[T ]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?"
+    r"(?:Z|[+-]\d{2}:?\d{2})?\b"
+)
+TIME_ONLY_RE = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b")
+
+
+def normalize_text(text: Any) -> str:
+    """Normalize extracted text: unescape, drop timestamps, collapse whitespace."""
+    out = html_lib.unescape("" if text is None else str(text))
+    out = TIMESTAMP_RE.sub(" ", out)
+    out = TIME_ONLY_RE.sub(" ", out)
+    out = re.sub(r"\s+", " ", out).strip()
+    return out
+
+
+def sha256_text(text: str) -> str:
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def extract_selector_text(html_text: str, selector: str) -> str:
+    """Extract normalized text of nodes matching a simple CSS selector."""
+    root = parse_html(html_text)
+    nodes = select_nodes(root, selector)
+    if not nodes:
+        raise ValueError(f"CSS selector matched no elements: {selector}")
+    combined = " ".join(_node_text(node) for node in nodes)
+    return normalize_text(combined)
+
+
+# ══ State ledger (R43) ═══════════════════════════════════════════════════════
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _backup_corrupt_state(path: Path) -> Path:
+    stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    backup = path.with_name(f"{path.name}.bak.{stamp}")
+    counter = 1
+    while backup.exists():
+        backup = path.with_name(f"{path.name}.bak.{stamp}.{counter}")
+        counter += 1
+    os.replace(path, backup)
+    return backup
+
+
+def empty_state() -> dict[str, Any]:
+    return {"schema_version": STATE_SCHEMA_VERSION, "sources": {}}
+
+
+def load_state(path: Path) -> dict[str, Any]:
+    """Load ledger. Corrupt/unreadable state is backed up and rebuilt cleanly."""
+    path = Path(path)
+    if not path.exists():
+        return empty_state()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("state root must be an object")
+        if data.get("schema_version") != STATE_SCHEMA_VERSION:
+            raise ValueError("unsupported state schema_version")
+        raw_sources = data.get("sources")
+        if not isinstance(raw_sources, dict):
+            raise ValueError("state sources must be an object")
+        sources: dict[str, dict[str, Any]] = {}
+        for sid, record in raw_sources.items():
+            if not isinstance(record, dict):
+                raise ValueError("state source record must be an object")
+            sources[str(sid)] = {
+                "version": record.get("version"),
+                "etag": record.get("etag"),
+                "hash": record.get("hash"),
+                "checked_at": record.get("checked_at"),
+            }
+        return {"schema_version": STATE_SCHEMA_VERSION, "sources": sources}
+    except Exception:
+        # Never silently drop corrupt history: back it up first, then rebuild cleanly.
+        _backup_corrupt_state(path)
+        return empty_state()
+
+
+def save_state(path: Path, state: dict[str, Any]) -> None:
+    """Atomically write state.json via same-directory temp file + os.replace."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema_version": STATE_SCHEMA_VERSION,
+        "sources": state.get("sources", {}),
+    }
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(payload, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+# ══ Source checkers ══════════════════════════════════════════════════════════
+
+def _source_id(source: dict[str, Any]) -> str:
+    sid = source.get("id")
+    if sid:
+        return str(sid)
+    stype = str(source.get("type") or "source").lower()
+    for key in ("repo", "package", "pkg", "name"):
+        if source.get(key):
+            return f"{stype}:{source[key]}"
+    for key in ("url", "feed_url", "endpoint", "manifest_url"):
+        if source.get(key):
+            return f"{stype}:{sanitize_url(source[key])}"
+    return f"{stype}:unnamed"
+
+
+def _source_public_url(source: dict[str, Any]) -> str:
+    stype = str(source.get("type") or "").lower()
+    if stype == "github" and source.get("repo"):
+        return f"https://github.com/{source['repo']}"
+    if stype == "mcp":
+        registry = str(source.get("registry") or "").lower()
+        pkg = source.get("package") or source.get("pkg")
+        if registry == "npm" and pkg:
+            return f"https://www.npmjs.com/package/{pkg}"
+        if registry == "pypi" and pkg:
+            return f"https://pypi.org/project/{pkg}/"
+    for key in ("url", "feed_url", "endpoint", "manifest_url"):
+        if source.get(key):
+            return sanitize_url(source[key])
+    return ""
+
+
+def _check_github_atom(
+    source: dict[str, Any],
+    prev: dict[str, Any] | None,
+    headers: dict[str, str],
+    timeout: float,
+) -> dict[str, Any]:
+    repo = source.get("repo") or source.get("repository")
+    if not repo:
+        raise ValueError("github source requires 'repo'")
+    branch = str(source.get("branch") or "main")
+    prev_etag = prev.get("etag") if prev else None
+    public_url = f"https://github.com/{repo}"
+    release_url = f"https://github.com/{repo}/releases.atom"
+    commit_url = (
+        f"https://github.com/{repo}/commits/"
+        f"{urllib.parse.quote(branch, safe='')}.atom"
+    )
+
+    used = "releases"
+    response: HttpResult | None = None
+    entries: list[dict[str, str]] = []
+    release_error: Exception | None = None
+
+    try:
+        response = http_get(release_url, etag=prev_etag, headers=headers, timeout=timeout)
+        if response.status == 304:
+            return {
+                "not_modified": True,
+                "etag": prev_etag,
+                "url": public_url,
+                "message": "304 Not Modified (releases.atom)",
+            }
+        if response.status != 200:
+            raise RuntimeError(f"HTTP {response.status}")
+        entries = parse_feed(response.body)
+        if not entries:
+            raise RuntimeError("no release entries")
+    except Exception as exc:  # noqa: BLE001 - fallback to commits atom
+        release_error = exc
+        response = None
+        entries = []
+
+    if response is None:
+        used = "commits"
+        try:
+            response = http_get(commit_url, etag=prev_etag, headers=headers, timeout=timeout)
+            if response.status == 304:
+                return {
+                    "not_modified": True,
+                    "etag": prev_etag,
+                    "url": public_url,
+                    "message": f"304 Not Modified (commits/{branch}.atom)",
+                }
+            if response.status != 200:
+                raise RuntimeError(f"HTTP {response.status}")
+            entries = parse_feed(response.body)
+            if not entries:
+                raise RuntimeError("no commit entries")
+        except Exception as commit_error:  # noqa: BLE001
+            raise RuntimeError(
+                f"github atom fetch failed: releases={release_error}; commits={commit_error}"
+            )
+
+    latest = entries[0]
+    if used == "releases":
+        version = _release_version(latest)
+    else:
+        version = _commit_version(latest)
+    return {
+        "not_modified": False,
+        "version": version,
+        "etag": response.etag if response else None,
+        "hash": None,
+        "url": public_url,
+        "message": f"source={used}",
+    }
+
+
+def _release_version(entry: dict[str, str]) -> str | None:
+    for key in ("title", "id", "link"):
+        text = entry.get(key) or ""
+        match = SEMVER_RE.search(text)
+        if match:
+            return match.group(0)
+    for key in ("title", "id", "updated"):
+        if entry.get(key):
+            return entry[key].strip()
     return None
 
 
-def probe_venv_version(rel_venv: str, dist: str) -> str | None:
-    """零子进程：扫描 venv site-packages 的 <dist>-<ver>.dist-info 目录。"""
-    venv = SKILLS_ROOT / rel_venv
-    if not venv.exists():
-        return None
-    sp_dirs = list(venv.glob("lib/python*/site-packages")) + list(venv.glob("Lib/site-packages"))
-    if not sp_dirs:
-        return None
-    pattern = re.compile(rf"^{re.escape(dist)}-([0-9A-Za-z._\-]+)\.dist-info$")
-    for item in sp_dirs[0].iterdir():
-        if item.is_dir():
-            m = pattern.match(item.name)
-            if m:
-                return m.group(1)
+def _commit_version(entry: dict[str, str]) -> str | None:
+    ident = (entry.get("id") or "").strip()
+    if ident:
+        tail = ident.rstrip("/").rsplit("/", 1)[-1]
+        if tail:
+            return tail
+    title = (entry.get("title") or entry.get("updated") or "").strip()
+    if title:
+        match = SEMVER_RE.search(title)
+        return match.group(0) if match else title
     return None
 
 
-# ══ 环境依赖.md 登记基线 ═════════════════════════════════════════════════
+def _check_mcp(
+    source: dict[str, Any],
+    prev: dict[str, Any] | None,
+    headers: dict[str, str],
+    timeout: float,
+) -> dict[str, Any]:
+    registry = str(source.get("registry") or source.get("channel") or "").lower()
+    pkg = source.get("package") or source.get("pkg")
+    prev_etag = prev.get("etag") if prev else None
 
-def read_env_baseline() -> dict[str, str]:
-    """解析 环境依赖.md 依赖登记表 → {工具名: 登记版本}。"""
-    baseline: dict[str, str] = {}
-    if not ENVIRONMENT_MD.exists():
-        return baseline
-    for line in ENVIRONMENT_MD.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not line.startswith("|") or line.startswith("|---") or "工具" in line:
-            continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        if len(cells) < 2:
-            continue
-        tool, ver = cells[0], cells[1]
-        if tool and ver and re.search(r"\d+\.\d+", ver):
-            baseline[tool] = ver
-    return baseline
-
-
-# ══ 各通道最新版本探测 ══════════════════════════════════════════════════════
-
-def latest_npm(pkg: str) -> tuple[str | None, str | None]:
-    try:
-        doc = fetch_json(f"https://registry.npmjs.org/{pkg}")
-        versions = list(doc.get("versions", {}).keys())
-        newest = highest_semver(versions)
-        return newest or doc.get("dist-tags", {}).get("latest"), None
-    except Exception as e:  # noqa: BLE001
-        return None, str(e)
-
-
-def latest_pypi(pkg: str) -> tuple[str | None, str | None]:
-    try:
-        doc = fetch_json(f"https://pypi.org/pypi/{pkg}/json")
-        return doc.get("info", {}).get("version"), None
-    except Exception as e:  # noqa: BLE001
-        return None, str(e)
-
-
-def latest_github(repo: str) -> tuple[str | None, str | None]:
-    try:
-        doc = fetch_json(f"https://api.github.com/repos/{repo}/releases/latest")
-        return doc.get("tag_name"), None
-    except Exception as e:  # noqa: BLE001
-        return None, str(e)
-
-
-# ══ 主扫描逻辑 ══════════════════════════════════════════════════════════════
-
-def scan(no_network: bool = False) -> list[dict]:
-    baseline = read_env_baseline()
-    results: list[dict] = []
-
-    for dep in TRACKED_DEPS:
-        local_raw: str | None = None
-        if dep.get("venv"):
-            local_raw = probe_venv_version(dep["venv"], dep["dist"])
-        elif dep.get("bin"):
-            local_raw = probe_bin_version(dep["bin"])
-
-        local_ver = None
-        if local_raw:
-            m = SEMVER_RE.search(local_raw)
-            local_ver = m.group(0) if m else local_raw
-
-        entry = {
-            "id": dep["id"],
-            "skill": dep["skill"],
-            "channel": dep["channel"],
-            "notes": dep.get("notes", ""),
-            "upgrade": dep.get("upgrade", ""),
-            "local_version": local_ver,
-            "local_raw": local_raw,
-            "latest_version": None,
-            "status": "UNKNOWN",
-            "detail": "",
-            "drift": None,
+    if registry == "npm":
+        if not pkg:
+            raise ValueError("mcp npm source requires 'package'")
+        url = (
+            "https://registry.npmjs.org/"
+            f"{urllib.parse.quote(str(pkg), safe='@')}/latest"
+        )
+        response = http_get(url, etag=prev_etag, headers=headers, timeout=timeout)
+        if response.status == 304:
+            return {
+                "not_modified": True,
+                "etag": prev_etag,
+                "url": _source_public_url(source),
+                "message": "304 Not Modified",
+            }
+        if response.status != 200:
+            raise RuntimeError(f"HTTP {response.status}")
+        doc = json.loads(response.body)
+        version = doc.get("version") if isinstance(doc, dict) else None
+        if version is None and isinstance(doc, dict):
+            version = (doc.get("dist-tags") or {}).get("latest")
+        return {
+            "not_modified": False,
+            "version": str(version) if version is not None else None,
+            "etag": response.etag,
+            "hash": None,
+            "url": _source_public_url(source),
+            "message": "npm latest",
         }
 
-        # 通用登记漂移检测：任何通道都对照 环境依赖.md 登记值
-        key = dep.get("baseline_key", dep["id"])
-        registered = baseline.get(key) or baseline.get(dep.get("bin", ""))
-        entry["registered_version"] = registered
-        if local_ver and registered and parse_semver(registered) != parse_semver(local_ver):
-            entry["drift"] = f"环境依赖.md 登记 {registered} ≠ 实际 {local_ver}"
+    if registry == "pypi":
+        if not pkg:
+            raise ValueError("mcp pypi source requires 'package'")
+        url = f"https://pypi.org/pypi/{urllib.parse.quote(str(pkg), safe='')}/json"
+        response = http_get(url, etag=prev_etag, headers=headers, timeout=timeout)
+        if response.status == 304:
+            return {
+                "not_modified": True,
+                "etag": prev_etag,
+                "url": _source_public_url(source),
+                "message": "304 Not Modified",
+            }
+        if response.status != 200:
+            raise RuntimeError(f"HTTP {response.status}")
+        doc = json.loads(response.body)
+        info = doc.get("info") if isinstance(doc, dict) else None
+        version = info.get("version") if isinstance(info, dict) else None
+        return {
+            "not_modified": False,
+            "version": str(version) if version is not None else None,
+            "etag": response.etag,
+            "hash": None,
+            "url": _source_public_url(source),
+            "message": "pypi latest",
+        }
 
-        if local_ver is None:
-            entry["status"] = "MISSING"
-            entry["detail"] = "未安装或无法探测版本"
-            results.append(entry)
-            continue
+    if registry in ("http", "https", "endpoint"):
+        url = source.get("url") or source.get("endpoint")
+        if not url:
+            raise ValueError("mcp http source requires 'url'")
+        response = http_get(url, etag=prev_etag, headers=headers, timeout=timeout)
+        if response.status == 304:
+            return {
+                "not_modified": True,
+                "etag": prev_etag,
+                "url": sanitize_url(url),
+                "message": "304 Not Modified",
+            }
+        if response.status != 200:
+            raise RuntimeError(f"HTTP {response.status}")
+        version = None
+        try:
+            doc = json.loads(response.body)
+            if isinstance(doc, dict):
+                if doc.get("version") is not None:
+                    version = str(doc.get("version"))
+                elif isinstance(doc.get("info"), dict) and doc["info"].get("version") is not None:
+                    version = str(doc["info"]["version"])
+        except Exception:
+            version = None
+        normalized = normalize_text(response.body)
+        return {
+            "not_modified": False,
+            "version": version,
+            "etag": response.etag,
+            "hash": sha256_text(normalized),
+            "url": sanitize_url(url),
+            "message": "endpoint health=ok",
+        }
 
-        if no_network:
-            entry["status"] = "OFFLINE"
-            entry["detail"] = "离线模式：未查询远程"
-        elif dep["channel"] == "npm":
-            latest, err = latest_npm(dep["pkg"])
-            entry["latest_version"] = latest
-            entry["status"] = _classify(local_ver, latest, err)
-        elif dep["channel"] == "pypi":
-            latest, err = latest_pypi(dep["pkg"])
-            entry["latest_version"] = latest
-            entry["status"] = _classify(local_ver, latest, err)
-        elif dep["channel"] == "github":
-            latest, err = latest_github(dep["repo"])
-            entry["latest_version"] = latest
-            entry["status"] = _classify(local_ver, latest, err)
-        elif dep["channel"] == "self":
-            entry["status"] = "SELF_UPDATE"
-            entry["detail"] = "无公开版本 API；请用官方升级方式或手动核对"
-        elif dep["channel"] == "baseline":
-            if registered is None:
-                entry["status"] = "NO_BASELINE"
-                entry["detail"] = "环境依赖.md 无登记"
-            elif entry["drift"]:
-                entry["status"] = "DRIFT"
-                entry["detail"] = entry["drift"]
+    raise ValueError(f"unsupported mcp registry: {registry or '(missing)'}")
+
+
+def _check_external_skill(
+    source: dict[str, Any],
+    prev: dict[str, Any] | None,
+    headers: dict[str, str],
+    timeout: float,
+) -> dict[str, Any]:
+    method = str(source.get("method") or "").lower()
+    if not method:
+        if source.get("repo"):
+            method = "github"
+        elif source.get("command"):
+            method = "command"
+        else:
+            method = "npx"
+
+    if method in ("github", "atom"):
+        return _check_github_atom(source, prev, headers, timeout)
+
+    if method == "npx":
+        command = ["npx", "skills", "check", *[str(a) for a in source.get("args") or []]]
+    elif method == "skills-check":
+        command = ["skills-check", *[str(a) for a in source.get("args") or []]]
+    elif method == "command":
+        raw_cmd = source.get("command")
+        if isinstance(raw_cmd, str):
+            command = [raw_cmd]
+        elif isinstance(raw_cmd, list):
+            command = [str(part) for part in raw_cmd]
+        else:
+            raise ValueError("external_skill command method requires 'command'")
+    else:
+        raise ValueError(f"unsupported external_skill method: {method}")
+
+    try:
+        proc = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=timeout if timeout > 0 else 30,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"command not found: {command[0]}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"command timed out: {command[0]}") from exc
+
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        summary = detail[0] if detail else f"exit code {proc.returncode}"
+        raise RuntimeError(f"command failed ({proc.returncode}): {summary}")
+
+    output = (proc.stdout or "").strip()
+    match = SEMVER_RE.search(output)
+    normalized = normalize_text(output)
+    return {
+        "not_modified": False,
+        "version": match.group(0) if match else None,
+        "etag": None,
+        "hash": sha256_text(normalized) if normalized else None,
+        "url": sanitize_url(source.get("url") or ""),
+        "message": f"method={method}",
+    }
+
+
+def _extract_manifest_version(doc: Any, field_path: str | None = None) -> str | None:
+    if field_path:
+        current = doc
+        for part in str(field_path).split("."):
+            if isinstance(current, dict):
+                current = current.get(part)
+            elif isinstance(current, list) and part.isdigit() and int(part) < len(current):
+                current = current[int(part)]
             else:
-                entry["status"] = "BASELINE_OK"
-                entry["detail"] = f"与登记值一致（{registered}）"
-
-        results.append(entry)
-
-    return results
-
-
-def _classify(local: str, latest: str | None, err: str | None) -> str:
-    if latest is None:
-        return "UNKNOWN"
-    return "UPDATE_AVAILABLE" if is_newer(latest, local) else "UP_TO_DATE"
-
-
-# ══ 渲染 ════════════════════════════════════════════════════════════════════
-
-GROUP_ORDER = [
-    ("UPDATE_AVAILABLE", "🆙 可更新"),
-    ("UP_TO_DATE", "✅ 已是最新"),
-    ("SELF_UPDATE", "❓ 无公开版本通道（需手动核对）"),
-    ("DRIFT", "📋 登记漂移（环境依赖.md 与实机不一致）"),
-    ("BASELINE_OK", "📌 系统包（与登记值一致）"),
-    ("NO_BASELINE", "📌 系统包（无登记基线）"),
-    ("MISSING", "⛔ 缺失"),
-    ("OFFLINE", "💤 离线未查"),
-    ("UNKNOWN", "❔ 查询失败"),
-]
+                return None
+        return str(current) if current is not None else None
+    if not isinstance(doc, dict):
+        return None
+    if doc.get("version") is not None:
+        return str(doc["version"])
+    info = doc.get("info")
+    if isinstance(info, dict) and info.get("version") is not None:
+        return str(info["version"])
+    plugins = doc.get("plugins")
+    if isinstance(plugins, list):
+        parts: list[str] = []
+        for item in plugins:
+            if isinstance(item, dict) and item.get("version") is not None:
+                name = item.get("name") or "plugin"
+                parts.append(f"{name}@{item['version']}")
+        if parts:
+            return ",".join(parts)
+    return None
 
 
-def render(reports: list[dict], focus: str | None = None) -> None:
-    print(f"\n🔄 SKILL 依赖更新扫描 — {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    print("=" * 88)
+def _check_external_plugin(
+    source: dict[str, Any],
+    prev: dict[str, Any] | None,
+    headers: dict[str, str],
+    timeout: float,
+) -> dict[str, Any]:
+    url = source.get("url") or source.get("manifest_url")
+    if not url:
+        raise ValueError("external_plugin source requires 'url'")
+    prev_etag = prev.get("etag") if prev else None
+    response = http_get(url, etag=prev_etag, headers=headers, timeout=timeout)
+    if response.status == 304:
+        return {
+            "not_modified": True,
+            "etag": prev_etag,
+            "url": sanitize_url(url),
+            "message": "304 Not Modified",
+        }
+    if response.status != 200:
+        raise RuntimeError(f"HTTP {response.status}")
+    try:
+        doc = json.loads(response.body)
+    except Exception as exc:
+        raise RuntimeError(f"invalid JSON manifest: {exc}") from exc
+    version = _extract_manifest_version(doc, source.get("field"))
+    canonical = json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return {
+        "not_modified": False,
+        "version": version,
+        "etag": response.etag,
+        "hash": sha256_text(canonical),
+        "url": sanitize_url(url),
+        "message": "manifest fetched",
+    }
 
-    grouped: dict[str, list[dict]] = {}
-    for r in reports:
-        grouped.setdefault(r["status"], []).append(r)
 
-    for status, title in GROUP_ORDER:
-        items = grouped.get(status)
+def _check_web(
+    source: dict[str, Any],
+    prev: dict[str, Any] | None,
+    headers: dict[str, str],
+    timeout: float,
+) -> dict[str, Any]:
+    feed_url = source.get("feed_url") or source.get("feed")
+    page_url = source.get("url") or source.get("page_url")
+    selector = source.get("selector")
+    prev_etag = prev.get("etag") if prev else None
+    errors: list[str] = []
+
+    if feed_url:
+        try:
+            response = http_get(feed_url, etag=prev_etag, headers=headers, timeout=timeout)
+            if response.status == 304:
+                return {
+                    "not_modified": True,
+                    "etag": prev_etag,
+                    "url": sanitize_url(feed_url),
+                    "message": "304 Not Modified (feed)",
+                }
+            if response.status != 200:
+                raise RuntimeError(f"HTTP {response.status}")
+            entries = parse_feed(response.body)
+            if not entries:
+                raise RuntimeError("empty feed")
+            blocks: list[str] = []
+            for entry in entries:
+                parts = [
+                    normalize_text(entry.get("title", "")),
+                    normalize_text(entry.get("link") or entry.get("id", "")),
+                    normalize_text(entry.get("summary", "")),
+                ]
+                block = " | ".join(part for part in parts if part)
+                if block:
+                    blocks.append(block)
+            normalized = "\n".join(blocks)
+            return {
+                "not_modified": False,
+                "version": None,
+                "etag": response.etag,
+                "hash": sha256_text(normalized),
+                "url": sanitize_url(feed_url),
+                "message": "source=feed",
+            }
+        except Exception as exc:  # noqa: BLE001 - fall back to selector mode
+            errors.append(f"feed: {exc}")
+            if not (page_url and selector):
+                raise RuntimeError("; ".join(errors))
+
+    if not page_url:
+        raise ValueError("web source requires 'feed_url' or 'url'")
+    if not selector:
+        raise ValueError("web source requires 'selector' for HTML mode (R42)")
+
+    response = http_get(page_url, etag=prev_etag, headers=headers, timeout=timeout)
+    if response.status == 304:
+        return {
+            "not_modified": True,
+            "etag": prev_etag,
+            "url": sanitize_url(page_url),
+            "message": "304 Not Modified (html)",
+        }
+    if response.status != 200:
+        raise RuntimeError(f"HTTP {response.status}")
+    normalized = extract_selector_text(response.body, str(selector))
+    return {
+        "not_modified": False,
+        "version": None,
+        "etag": response.etag,
+        "hash": sha256_text(normalized),
+        "url": sanitize_url(page_url),
+        "message": f"selector={selector}",
+    }
+
+
+def check_source(
+    source: dict[str, Any],
+    prev: dict[str, Any] | None,
+    *,
+    no_network: bool = False,
+    timeout: float = 8,
+    now: str | None = None,
+) -> dict[str, Any]:
+    """Check a single source. Never raises; returns a result with one of 4 statuses."""
+    sid = _source_id(source)
+    stype = str(source.get("type") or "").strip().lower()
+    checked_at = now or now_iso()
+    result: dict[str, Any] = {
+        "id": sid,
+        "type": stype,
+        "status": "error",
+        "version": None,
+        "previous_version": prev.get("version") if prev else None,
+        "etag": None,
+        "hash": None,
+        "checked_at": checked_at,
+        "url": sanitize_url(_source_public_url(source)),
+        "message": "",
+    }
+
+    if no_network:
+        result["status"] = "skipped"
+        result["message"] = "offline mode: network disabled"
+        return result
+
+    try:
+        headers = _build_headers(source)
+        source_timeout = float(source.get("timeout") or timeout)
+        if stype == "github":
+            observed = _check_github_atom(source, prev, headers, source_timeout)
+        elif stype == "mcp":
+            observed = _check_mcp(source, prev, headers, source_timeout)
+        elif stype == "external_skill":
+            observed = _check_external_skill(source, prev, headers, source_timeout)
+        elif stype == "external_plugin":
+            observed = _check_external_plugin(source, prev, headers, source_timeout)
+        elif stype == "web":
+            observed = _check_web(source, prev, headers, source_timeout)
+        else:
+            raise ValueError(f"unsupported source type: {stype or '(missing)'}")
+    except Exception as exc:  # noqa: BLE001 - single-source isolation (R45)
+        result["status"] = "error"
+        result["message"] = redact_secrets(str(exc) or exc.__class__.__name__)
+        return result
+
+    if observed.get("not_modified"):
+        if prev is None:
+            result["status"] = "error"
+            result["message"] = "304 Not Modified without cached state"
+            return result
+        result["status"] = "unchanged"
+        result["version"] = prev.get("version")
+        result["etag"] = prev.get("etag")
+        result["hash"] = prev.get("hash")
+        result["checked_at"] = prev.get("checked_at") or checked_at
+        result["url"] = sanitize_url(observed.get("url") or result["url"])
+        result["message"] = redact_secrets(observed.get("message") or "304 Not Modified")
+        return result
+
+    version = observed.get("version")
+    etag = observed.get("etag")
+    digest = observed.get("hash")
+    result["version"] = version
+    result["etag"] = etag
+    result["hash"] = digest
+    result["url"] = sanitize_url(observed.get("url") or result["url"])
+    result["message"] = redact_secrets(observed.get("message") or "")
+    current_version = source.get("current_version") or source.get("current")
+    if current_version is not None:
+        result["current_version"] = current_version
+
+    changed = (
+        prev is None
+        or version != prev.get("version")
+        or etag != prev.get("etag")
+        or digest != prev.get("hash")
+    )
+    if changed:
+        result["status"] = "updated"
+        result["checked_at"] = checked_at
+    else:
+        result["status"] = "unchanged"
+        result["checked_at"] = prev.get("checked_at") or checked_at
+    return result
+
+
+def update_state_sources(
+    previous_sources: dict[str, dict[str, Any]],
+    results: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Merge results into ledger; unchanged/error/skipped preserve prior timestamps/history."""
+    merged = {sid: dict(record) for sid, record in previous_sources.items()}
+    for result in results:
+        sid = result["id"]
+        status = result.get("status")
+        if status == "updated":
+            merged[sid] = {
+                "version": result.get("version"),
+                "etag": result.get("etag"),
+                "hash": result.get("hash"),
+                "checked_at": result.get("checked_at"),
+            }
+        elif status == "unchanged":
+            if sid not in merged:
+                merged[sid] = {
+                    "version": result.get("version"),
+                    "etag": result.get("etag"),
+                    "hash": result.get("hash"),
+                    "checked_at": result.get("checked_at"),
+                }
+        else:
+            # error / skipped: keep prior known good record if present.
+            if sid not in merged:
+                merged[sid] = {
+                    "version": None,
+                    "etag": None,
+                    "hash": None,
+                    "checked_at": result.get("checked_at"),
+                }
+    return merged
+
+
+# ══ Config loading ═══════════════════════════════════════════════════════════
+
+def normalize_sources(raw: Any) -> list[dict[str, Any]]:
+    if isinstance(raw, dict) and "sources" in raw:
+        raw = raw["sources"]
+    if isinstance(raw, dict):
+        items: list[dict[str, Any]] = []
+        for sid, cfg in raw.items():
+            if not isinstance(cfg, dict):
+                continue
+            item = dict(cfg)
+            item.setdefault("id", str(sid))
+            items.append(item)
+        return items
+    if isinstance(raw, list):
+        return [dict(item) for item in raw if isinstance(item, dict)]
+    raise ValueError("config must contain a list or mapping of sources")
+
+
+def load_sources_config(path: Path | None) -> list[dict[str, Any]]:
+    if path is None:
+        return [dict(source) for source in DEFAULT_SOURCES]
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    if path.suffix.lower() in (".yaml", ".yml"):
+        import yaml  # type: ignore
+
+        data = yaml.safe_load(text)
+    else:
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            import yaml  # type: ignore
+
+            data = yaml.safe_load(text)
+    if data is None:
+        return []
+    return normalize_sources(data)
+
+
+# ══ Aggregator runner, renderers, CLI ════════════════════════════════════════
+
+def run_aggregator(
+    sources: list[dict[str, Any]],
+    state_path: Path,
+    *,
+    no_network: bool = False,
+    timeout: float = 8,
+    now: str | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    state = load_state(state_path)
+    previous = state.get("sources", {})
+    run_time = now or now_iso()
+    results: list[dict[str, Any]] = []
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        sid = _source_id(source)
+        prev = previous.get(sid)
+        results.append(
+            check_source(
+                source,
+                prev,
+                no_network=no_network,
+                timeout=timeout,
+                now=run_time,
+            )
+        )
+    state = {
+        "schema_version": STATE_SCHEMA_VERSION,
+        "sources": update_state_sources(previous, results),
+    }
+    save_state(state_path, state)
+    return results, state
+
+
+def _counts(results: list[dict[str, Any]]) -> dict[str, int]:
+    counts = {status: 0 for status in VALID_STATUSES}
+    for result in results:
+        status = result.get("status")
+        if status in counts:
+            counts[status] += 1
+    return counts
+
+
+def render_markdown(
+    results: list[dict[str, Any]],
+    *,
+    counts: dict[str, int] | None = None,
+    only_changed: bool = False,
+    generated_at: str | None = None,
+) -> str:
+    summary = counts or _counts(results)
+    lines: list[str] = [
+        "# Skill Update Check",
+        "",
+        f"- generated_at: {redact_secrets(generated_at or now_iso())}",
+        f"- only_changed: {'yes' if only_changed else 'no'}",
+        "- summary: "
+        + " ".join(f"{status}={summary.get(status, 0)}" for status in VALID_STATUSES),
+    ]
+    grouped: dict[str, list[dict[str, Any]]] = {status: [] for status in VALID_STATUSES}
+    for result in results:
+        status = result.get("status")
+        if status in grouped:
+            grouped[status].append(result)
+
+    if not results:
+        lines.extend(["", "No changes detected." if only_changed else "No sources checked."])
+        return "\n".join(lines) + "\n"
+
+    for status in VALID_STATUSES:
+        items = grouped[status]
         if not items:
             continue
-        print(f"\n{title} ({len(items)})")
-        for r in items:
-            loc = (r["local_version"] or "-").ljust(9)
-            if status == "UPDATE_AVAILABLE":
-                lat = (r["latest_version"] or "-").ljust(9)
-                print(f"   {r['id']:<12} {loc} → {lat} [{r['channel']}]")
-                print(f"      依赖技能: {r['skill']}")
-                if r["notes"]:
-                    print(f"      说明: {r['notes']}")
-                print(f"      升级: {r['upgrade']}")
-            elif status == "UP_TO_DATE":
-                print(f"   {r['id']:<12} {loc} [{r['channel']}]")
-            elif status == "SELF_UPDATE":
-                print(f"   {r['id']:<12} {loc} [{r['channel']}] {r['detail']}")
-                print(f"      升级: {r['upgrade']}")
-            elif status in ("DRIFT", "BASELINE_OK", "NO_BASELINE"):
-                print(f"   {r['id']:<12} {loc} {r['detail']}")
-            else:
-                print(f"   {r['id']:<12} {loc} [{r['channel']}] {r['detail']}")
-
-    # engines 模式附加蓝绿升级规程
-    if focus == "engines":
-        print("\n💡 paper-reader 蓝绿安全升级规程：")
-        print("   1. 绝不原地 upgrade 生产环境；先备份 venvs/marker 与 venvs/mineru")
-        print("   2. 新建候选沙箱: uv venv venvs/<engine>-candidate --python 3.10")
-        print("   3. 编写适配层抹平 CLI/API 差异，跑 benchmark 对比后再切换")
-
-    # 跨通道登记漂移汇总（含 npm/pypi/github/self 等非 baseline 通道）
-    drift_items = [r for r in reports if r.get("drift") and r["status"] != "DRIFT"]
-    if drift_items:
-        print(f"\n📋 环境依赖.md 登记漂移汇总（{len(drift_items)}）")
-        for r in drift_items:
-            print(f"   {r['id']:<12} {r['drift']}   → 建议同步更新登记表")
-
-    print("\n" + "=" * 88)
-    print("⚠️  本工具只读：检测 ≠ 执行。升级请由用户显式执行上述命令。\n")
+        lines.extend(["", f"## {status} ({len(items)})"])
+        for item in items:
+            rid = redact_secrets(item.get("id", ""))
+            stype = redact_secrets(item.get("type", ""))
+            prev_ver = item.get("previous_version")
+            cur_ver = item.get("version")
+            version_text = ""
+            if prev_ver is not None or cur_ver is not None:
+                version_text = f" {prev_ver or '-'} -> {cur_ver or '-'}"
+            lines.append(f"- `{rid}` ({stype}){version_text}")
+            if item.get("url"):
+                lines.append(f"  - url: {sanitize_url(item.get('url'))}")
+            if item.get("hash"):
+                lines.append(f"  - hash: {redact_secrets(item.get('hash'))}")
+            if item.get("etag"):
+                lines.append(f"  - etag: {redact_secrets(item.get('etag'))}")
+            if item.get("message"):
+                lines.append(f"  - message: {redact_secrets(item.get('message'))}")
+            if item.get("checked_at"):
+                lines.append(f"  - checked_at: {redact_secrets(item.get('checked_at'))}")
+    return "\n".join(lines) + "\n"
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description="SKILL 外部依赖更新通道扫描器（只读）")
-    ap.add_argument("--json", action="store_true", help="输出机器可读 JSON")
-    ap.add_argument("--focus", choices=["engines"], help="只看 paper-reader 引擎")
-    ap.add_argument("--only", help="只看指定依赖 id（如 lark-cli）")
-    ap.add_argument("--no-network", action="store_true", help="离线：不查询远程")
-    args = ap.parse_args()
+def render_json(
+    results: list[dict[str, Any]],
+    *,
+    counts: dict[str, int] | None = None,
+    only_changed: bool = False,
+    generated_at: str | None = None,
+) -> str:
+    summary = counts or _counts(results)
+    safe_results: list[dict[str, Any]] = []
+    for item in results:
+        safe_item = dict(item)
+        for key in ("id", "type", "message", "version", "previous_version", "etag", "hash", "checked_at"):
+            if safe_item.get(key) is not None:
+                safe_item[key] = redact_secrets(safe_item.get(key))
+        if safe_item.get("url"):
+            safe_item["url"] = sanitize_url(safe_item.get("url"))
+        safe_results.append(safe_item)
+    payload = {
+        "schema_version": STATE_SCHEMA_VERSION,
+        "generated_at": generated_at or now_iso(),
+        "only_changed": only_changed,
+        "counts": summary,
+        "results": safe_results,
+        # Alias kept for consumers that name the collection after state.json's "sources".
+        "sources": safe_results,
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
-    reports = scan(no_network=args.no_network)
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Read-only multi-source update aggregator (Mode 1, R40-R46)"
+    )
+    parser.add_argument(
+        "--only-changed",
+        action="store_true",
+        help="Only output sources whose version, ETag, or content hash changed",
+    )
+    parser.add_argument(
+        "--format",
+        choices=["markdown", "json"],
+        default="markdown",
+        help="Output format (default: markdown)",
+    )
+    parser.add_argument(
+        "--no-network",
+        action="store_true",
+        help="Make zero network calls; all sources are reported as skipped",
+    )
+    parser.add_argument(
+        "--state",
+        help="Path to state.json ledger (default: XDG state dir)",
+    )
+    parser.add_argument(
+        "--config",
+        help="Optional custom sources JSON/YAML file",
+    )
+    parser.add_argument(
+        "--only",
+        help="Optional single source id filter",
+    )
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+
+    try:
+        sources = load_sources_config(Path(args.config) if args.config else None)
+    except Exception as exc:  # noqa: BLE001
+        print(f"error: failed to load config: {redact_secrets(exc)}", file=sys.stderr)
+        return 2
 
     if args.only:
-        reports = [r for r in reports if r["id"] == args.only]
-    elif args.focus == "engines":
-        reports = [r for r in reports if r["id"] in ("marker-pdf", "mineru")]
+        sources = [source for source in sources if _source_id(source) == args.only]
 
-    if args.json:
-        print(json.dumps({
-            "scanned_at": datetime.now().isoformat(),
-            "count": len(reports),
-            "deps": reports,
-        }, indent=2, ensure_ascii=False))
-        return
+    state_path = Path(args.state).expanduser() if args.state else default_state_path()
+    try:
+        results, _ = run_aggregator(
+            sources,
+            state_path,
+            no_network=args.no_network,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"error: aggregator failed: {redact_secrets(exc)}", file=sys.stderr)
+        return 2
 
-    render(reports, focus=args.focus)
+    counts = _counts(results)
+    filtered = [r for r in results if r.get("status") == "updated"] if args.only_changed else results
+    generated_at = now_iso()
+    if args.format == "json":
+        sys.stdout.write(
+            render_json(
+                filtered,
+                counts=counts,
+                only_changed=args.only_changed,
+                generated_at=generated_at,
+            )
+        )
+    else:
+        sys.stdout.write(
+            render_markdown(
+                filtered,
+                counts=counts,
+                only_changed=args.only_changed,
+                generated_at=generated_at,
+            )
+        )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

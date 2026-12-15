@@ -1,7 +1,0 @@
-# Codex 技能级元数据（族群化 member：不允许隐式调用，仅 $<name> 显式触发）
-# 由 scripts/family-apply.py 生成；SKILL.md description 变更后需重跑刷新。
-interface:
-  display_name: "Vision Workflow"
-  short_description: "图像理解、网页截图核验、OCR 文字提取、科研绘图验证、剪贴板/会话附件识图与多图/批量图片分析的编排流程"
-policy:
-  allow_implicit_invocation: false

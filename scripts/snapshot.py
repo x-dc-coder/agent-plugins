@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""snapshot.py — 全机技能与资产状态快照生成器、原子持久化与 HTML 仪表盘渲染。
+"""snapshot.py — Lean v2 插件与技能资产状态快照生成器、原子持久化与 HTML 仪表盘渲染。
 
-规格与契约：docs/specs/全资产治理.md §4.2、§4.3。
+规格与契约：docs/engineering/spec/0005-governance-snapshot-cockpit.md。
 对接目标：
-  1. 磁盘单向契约文件：~/.local/state/dc-skills/skills-snapshot.json（供 monitor-panel 只读消费）
+  1. 磁盘单向契约文件：~/.local/state/agent-plugins/skills-snapshot.json（供只读消费）
   2. 离线可视化报表：skills-output/dashboard/skills-dashboard.html
 """
 
@@ -19,12 +19,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from farm_model import iter_members
+from farm_model import iter_plugins, iter_skills
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SNAPSHOT_PATH = Path(
     os.environ.get("XDG_STATE_HOME") or "~/.local/state"
-).expanduser() / "dc-skills" / "skills-snapshot.json"
+).expanduser() / "agent-plugins" / "skills-snapshot.json"
 DEFAULT_HTML_PATH = ROOT / "skills-output" / "dashboard" / "skills-dashboard.html"
 
 
@@ -86,29 +86,32 @@ def build_snapshot(
         else:
             agent_map_data = {}
 
-    specs = list(iter_members(agent_map_data, root=r))
+    plugins = list(iter_plugins(agent_map_data, root=r))
+    specs = list(iter_skills(agent_map_data, root=r))
 
     on_windows = os.name == "nt"
     agents: list[str] = []
     for a_name, a_cfg in (agent_map_data.get("agents") or {}).items():
-        if a_cfg.get("platform") == "windows" and not on_windows:
+        if isinstance(a_cfg, dict) and a_cfg.get("platform") == "windows" and not on_windows:
             continue
         agents.append(a_name)
 
-    load_modes = {
-        "auto": sum(1 for s in specs if s.load_mode == "auto"),
-        "manual": sum(1 for s in specs if s.load_mode == "manual"),
-    }
-    roles = {
-        "entry": sum(1 for s in specs if s.role == "entry"),
-        "member": sum(1 for s in specs if s.role == "member"),
-        "standalone": sum(1 for s in specs if s.role == "standalone"),
-    }
+    visibility_counts = {"public": 0, "private": 0}
+    for plugin in plugins:
+        key = plugin.visibility if plugin.visibility in visibility_counts else "private"
+        visibility_counts[key] += 1
+
+    # Lean v2：技能统一归属插件并直接自动发现；退役技能不进入活跃统计（R05）
+    load_modes = {"auto": len(specs), "manual": 0}
+    roles = {"plugin": len(specs)}
     counts = rep.counts() if hasattr(rep, "counts") else {"crit": 0, "warn": 0, "ok": 0}
 
     summary = {
+        "plugins_total": len(plugins),
         "skills_total": len(specs),
-        "families_total": len(agent_map_data.get("families") or {}),
+        "visibility": visibility_counts,
+        "retired_total": len(agent_map_data.get("retired") or []),
+        "families_total": 0,
         "agents": agents,
         "load_modes": load_modes,
         "roles": roles,
@@ -119,22 +122,19 @@ def build_snapshot(
         },
     }
 
-    # 提取族群结构定义
-    families_data: list[dict[str, Any]] = []
-    for f_name, f_cfg in sorted((agent_map_data.get("families") or {}).items()):
-        req = f_cfg.get("requires") or {}
-        cli_reqs = []
-        for x in (req.get("cli") or []):
-            cli_reqs.append(x.get("name") if isinstance(x, dict) else str(x))
-        mcp_reqs = [str(x) for x in (req.get("mcp") or [])]
-        raw_m = f_cfg.get("members")
-        member_names = list(raw_m.keys()) if isinstance(raw_m, dict) else list(raw_m or [])
-        families_data.append({
-            "name": f_name,
-            "entry": f_cfg.get("entry"),
-            "members": member_names,
-            "deps": {"cli": cli_reqs, "mcp": mcp_reqs},
+    plugins_data: list[dict[str, Any]] = []
+    for plugin in plugins:
+        plugins_data.append({
+            "name": plugin.plugin_id,
+            "visibility": plugin.visibility,
+            "version": plugin.version,
+            "description": plugin.description,
+            "skills": list(plugin.skills),
+            "helper_dirs": list(plugin.helper_dirs),
+            "path": plugin.plugin_path.relative_to(r).as_posix()
+            if str(plugin.plugin_path).startswith(str(r)) else str(plugin.plugin_path),
         })
+    families_data: list[dict[str, Any]] = []
 
     base_skills = set(agent_map_data.get("base") or [])
     skills_list: list[dict[str, Any]] = []
@@ -172,22 +172,32 @@ def build_snapshot(
             else:
                 mounts[a_name] = "unmounted"
 
-        fam_cfg = (agent_map_data.get("families") or {}).get(s.family) or {}
-        req = fam_cfg.get("requires") or {}
-        cli_reqs = req.get("cli") or []
-        cli_list: list[str] = []
-        for item in cli_reqs:
-            if isinstance(item, dict) and "name" in item:
-                cli_list.append(str(item["name"]))
-            elif isinstance(item, str):
-                cli_list.append(item)
-        mcp_list = [str(x) for x in (req.get("mcp") or [])]
-        deps = {"cli": cli_list, "mcp": mcp_list}
+        meta = {}
+        skill_md = s.skill_path / "SKILL.md"
+        if skill_md.is_file():
+            try:
+                txt = skill_md.read_text(encoding="utf-8", errors="replace")
+                m = re.match(r"^---\r?\n([\s\S]*?)\r?\n---", txt)
+                if m:
+                    import yaml
+                    meta = yaml.safe_load(m.group(1)) or {}
+                    if not isinstance(meta, dict):
+                        meta = {}
+            except Exception:
+                meta = {}
+        raw_meta = meta.get("metadata") if isinstance(meta.get("metadata"), dict) else {}
+        requires_bins = raw_meta.get("requires-bins") or ""
+        cli_list = [b.strip() for b in str(requires_bins).split(",") if b.strip()]
+        deps = {"cli": cli_list, "mcp": []}
 
+        rel_skill = (
+            s.skill_path.relative_to(r).as_posix()
+            if str(s.skill_path).startswith(str(r)) else str(s.skill_path)
+        )
         last_commit = None
         try:
             out = subprocess.check_output(
-                ["git", "log", "-n", "1", "--format=%h %cs", "--", s.name],
+                ["git", "log", "-n", "1", "--format=%h %cs", "--", rel_skill],
                 cwd=str(r),
                 stderr=subprocess.DEVNULL,
             ).decode().strip()
@@ -214,9 +224,13 @@ def build_snapshot(
 
         skills_list.append({
             "name": s.name,
-            "family": s.family,
+            "plugin": s.plugin,
+            "visibility": s.visibility,
+            "version": s.version,
+            "family": None,
             "role": s.role,
             "load_mode": s.load_mode,
+            "path": rel_skill,
             "mounts": mounts,
             "deps": deps,
             "last_commit": last_commit,
@@ -233,8 +247,10 @@ def build_snapshot(
             "producer": "assets-doctor",
             "master_commit": master_commit,
             "offline": offline,
+            "product": "agent-plugins",
         },
         "summary": summary,
+        "plugins": plugins_data,
         "families": families_data,
         "skills": skills_list,
     }
@@ -280,7 +296,7 @@ def render_html_dashboard(doc: dict[str, Any], output_path: Path | str | None = 
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>dc-skills · 全机技能资产驾驶舱</title>
+  <title>agent-plugins · 全机插件与技能资产驾驶舱</title>
   <style>
     :root {{
       --bg: #09090b;
@@ -788,8 +804,8 @@ def render_html_dashboard(doc: dict[str, Any], output_path: Path | str | None = 
   <div class="container">
     <header>
       <div class="title-group">
-        <h1>dc-skills · 技能农场驾驶舱</h1>
-        <span class="badge-sub">v1.1</span>
+        <h1>agent-plugins · 插件与技能驾驶舱</h1>
+        <span class="badge-sub">v2.0</span>
       </div>
       <div class="meta-bar">
         <span class="meta-pill">生成时间 <strong>{cleaned_ts}</strong></span>
@@ -800,19 +816,19 @@ def render_html_dashboard(doc: dict[str, Any], output_path: Path | str | None = 
 
     <div class="kpis">
       <div class="card">
-        <div class="label">主库托管技能</div>
+        <div class="label">活跃插件</div>
+        <div class="val">{summary.get('plugins_total', 0)} <span class="sub">个插件</span></div>
+      </div>
+      <div class="card">
+        <div class="label">活跃技能</div>
         <div class="val">{summary.get('skills_total', 0)} <span class="sub">个技能</span></div>
       </div>
       <div class="card">
-        <div class="label">能力内聚族群</div>
-        <div class="val">{summary.get('families_total', 0)} <span class="sub">个族群</span></div>
-      </div>
-      <div class="card">
-        <div class="label">启动清单注入状态</div>
+        <div class="label">可见性分布</div>
         <div class="val" style="color: var(--text);">
-          <span>{load_modes.get('auto', 0)}</span> <span class="tag tag-auto" style="margin-left: 4px;">Auto 入口</span>
+          <span>{(summary.get('visibility') or {}).get('public', 0)}</span> <span class="tag tag-auto" style="margin-left: 4px;">Public 公开</span>
           <span style="color: #3f3f46; font-size: 16px; margin: 0 8px; font-weight: 300;">/</span>
-          <span style="color: #a1a1aa;">{load_modes.get('manual', 0)}</span> <span class="tag tag-manual" style="margin-left: 4px;">Manual 按需</span>
+          <span style="color: #a1a1aa;">{(summary.get('visibility') or {}).get('private', 0)}</span> <span class="tag tag-manual" style="margin-left: 4px;">Private 私有</span>
         </div>
       </div>
       <div class="card">
@@ -903,25 +919,29 @@ def render_html_dashboard(doc: dict[str, Any], output_path: Path | str | None = 
     </div>
 
     <footer>
-      dc-skills 全能力农场监控架构 · 数据源: assets-doctor --export-snapshot · 契约遵循 docs/specs/全资产治理.md
+      agent-plugins Lean v2 插件监控架构 · 数据源: assets-doctor --export-snapshot · 契约遵循 docs/engineering/spec/0005-governance-snapshot-cockpit.md
     </footer>
   </div>
 
   <script>
     const DATA = {doc_json};
     const skills = DATA.skills || [];
-    const familiesList = DATA.families || [];
+    const pluginList = DATA.plugins || [];
+    const familiesList = (DATA.families && DATA.families.length)
+      ? DATA.families
+      : pluginList.map(p => ({{
+          name: p.name,
+          entry: (p.skills || [])[0] || null,
+          members: (p.skills || []).slice(1),
+          deps: {{ cli: [], mcp: [] }}
+        }}));
     const agents = (DATA.summary && DATA.summary.agents) || [];
 
     const FAMILY_TITLES = {{
-      software: "软件工程 (Software Engineering)",
-      thesis: "学术论文 (Thesis & Paper)",
-      drawing: "工程图表 (Diagrams & Charts)",
-      frontend: "前端设计 (Frontend UI/UX)",
-      info: "信息检索与视觉 (Search & Web)",
-      docs: "办公文档 (Office Documents)",
-      dshplugin: "DSH 插件治理 (DSH Plugin)",
-      "agent-infra": "Agent 基础设施 (Agent Infra)"
+      "diagram-drawing": "工程图表 (Diagram Drawing · public)",
+      "dsh-plugin-dev": "DSH 插件开发 (DSH Plugin Dev)",
+      "agent-infra": "Agent 基础设施 (Agent Infra)",
+      "task-hub": "任务中心 (Task Hub)"
     }};
 
     let currentView = 'family';
@@ -930,7 +950,7 @@ def render_html_dashboard(doc: dict[str, Any], output_path: Path | str | None = 
     const skillMap = {{}};
     skills.forEach(s => {{ skillMap[s.name] = s; }});
 
-    const famNames = Array.from(new Set(skills.map(s => s.family).filter(Boolean))).sort();
+    const famNames = Array.from(new Set(familiesList.map(f => f.name).filter(Boolean))).sort();
     const familySelect = document.getElementById('familyFilter');
     famNames.forEach(f => {{
       const opt = document.createElement('option');
@@ -981,12 +1001,13 @@ def render_html_dashboard(doc: dict[str, Any], output_path: Path | str | None = 
         const matchName = s.name.toLowerCase().includes(q);
         const matchDesc = (s.description || '').toLowerCase().includes(q);
         const matchDeps = (s.deps.cli || []).concat(s.deps.mcp || []).join(' ').toLowerCase().includes(q);
-        const matchFam = (s.family || '').toLowerCase().includes(q);
+        const matchFam = ((s.plugin || s.family || '')).toLowerCase().includes(q);
         if (!matchName && !matchDesc && !matchDeps && !matchFam) return false;
       }}
       if (fam !== 'all') {{
-        if (fam === '__none__' && s.family !== null) return false;
-        if (fam !== '__none__' && s.family !== fam) return false;
+        const skillFamily = s.plugin || s.family || null;
+        if (fam === '__none__' && skillFamily !== null) return false;
+        if (fam !== '__none__' && skillFamily !== fam) return false;
       }}
       if (role !== 'all' && s.role !== role) return false;
       if (load !== 'all' && s.load_mode !== load) return false;
@@ -1247,7 +1268,7 @@ def render_html_dashboard(doc: dict[str, Any], output_path: Path | str | None = 
             <div style="font-size:12px; color:var(--text-muted); max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${{s.description || '—'}}</div>
             ${{warnHintHtml}}
           </td>
-          <td style="font-family:var(--font-mono); color:#d4d4d8;">${{s.family || '—'}}</td>
+          <td style="font-family:var(--font-mono); color:#d4d4d8;">${{s.plugin || s.family || '—'}}</td>
           <td><span class="tag ${{roleClass}}">${{s.role}}</span></td>
           <td><span class="tag ${{loadClass}}">${{s.load_mode}}</span></td>
           <td><div class="agent-matrix">${{renderMatrixDots(s.mounts)}}</div></td>

@@ -1,13 +1,15 @@
-"""Tests for assets-doctor（V1-V12 验收的可自动化子集）。
+"""Tests for assets-doctor（Lean v2 契约与只读巡检）。
 
-跑法：cd ~/projects/dc-skills && uv run python -m pytest scripts/test_assets_doctor.py -q
+跑法：uv run python -m pytest scripts/test_assets_doctor.py -q
 （注：需 import 无扩展名脚本，用 importlib 按路径加载。）
 """
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -18,8 +20,8 @@ DOCTOR = ROOT / "scripts" / "assets-doctor"
 
 def _load():
     from importlib.machinery import SourceFileLoader
-    loader = SourceFileLoader("assets_doctor", str(DOCTOR))
-    spec = importlib.util.spec_from_loader("assets_doctor", loader)
+    loader = SourceFileLoader("assets_doctor_test", str(DOCTOR))
+    spec = importlib.util.spec_from_loader("assets_doctor_test", loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
@@ -31,8 +33,8 @@ def run(*args: str) -> subprocess.CompletedProcess:
 
 
 class TestModes:
-    def test_json_schema(self) -> None:
-        r = run("--json")
+    def test_json_schema_offline(self) -> None:
+        r = run("--json", "--offline")
         data = json.loads(r.stdout)
         assert set(data) >= {"counts", "items", "exit"}
         assert set(data["counts"]) >= {"ok", "warn", "crit"}
@@ -40,33 +42,30 @@ class TestModes:
             assert set(item) >= {"group", "level", "name", "msg"}
 
     def test_check_exit_semantics(self) -> None:
-        """退出码语义单测（合成 Report，不依赖实机状态）：⚠️→1 / 🚨→2 / 全绿→0。"""
-        import argparse
         mod = _load()
         rep = mod.Report()
         rep.add("cli", "ok", "x", "ok")
         args = argparse.Namespace(check=True, strict=False, json=False, only=None,
-                                offline=False, deep=False)
+                                  offline=True, deep=False)
         assert mod.render(rep, args, 0.0) == 0
         rep.add("cli", "warn", "y", "warn")
         assert mod.render(rep, args, 0.0) == 1
         rep.add("cli", "crit", "z", "crit")
         assert mod.render(rep, args, 0.0) == 2
         args.check = False
-        assert mod.render(rep, args, 0.0) == 2  # 🚨 在任何模式都退 2
+        assert mod.render(rep, args, 0.0) == 2
 
     def test_real_machine_check_exit(self) -> None:
-        """实机 --check 退出码必须与报告摘要一致（当前全绿 → 0）。"""
-        r = run("--json", "--check")
+        r = run("--json", "--check", "--offline")
         data = json.loads(r.stdout)
         assert r.returncode == data["exit"]
 
     def test_strict_is_not_worse_than_check(self) -> None:
-        a, b = run("--check"), run("--check", "--strict")
+        a, b = run("--check", "--offline"), run("--check", "--strict", "--offline")
         assert b.returncode >= a.returncode
 
     def test_only_limits_groups(self) -> None:
-        r = run("--json", "--only", "landing")
+        r = run("--json", "--only", "landing", "--offline")
         data = json.loads(r.stdout)
         assert {i["group"] for i in data["items"]} <= {"landing", "app_roots"}
 
@@ -78,36 +77,41 @@ class TestModes:
 
 class TestNoKeyLeakage:
     def test_no_secrets_in_output(self) -> None:
-        """V7：输出不得含任何 sk- 前缀 token 或 >20 字符的连贯密钥样字符串。"""
-        import re
-        for args in (["--json"], []):
+        for args in (["--json", "--offline"], ["--offline"]):
             out = run(*args).stdout
             assert "sk-" not in out
             assert not re.search(r"[A-Za-z0-9]{32,}", out), "疑似密钥泄漏"
 
 
-class TestParsers:
-    def test_dsh_mcp_names_found(self) -> None:
+class TestLeanV2Policy:
+    def test_forbidden_sse_helper(self) -> None:
         mod = _load()
-        names = mod._dsh_mcp_names()
-        assert {"codegraph", "vision", "browser"} <= names
+        assert mod._forbidden_sse({"transport": "stdio"}) == []
+        assert mod._forbidden_sse({"transport": "sse"})
+        assert mod._forbidden_sse({"type": "sse"})
+        assert mod._forbidden_sse({"serverUrl": "https://example.invalid"})
+        assert mod._forbidden_sse({"url": "https://example.invalid/sse"})
 
-    def test_claude_mcp_names_found(self) -> None:
+    def test_contract_real_repo_no_crit(self) -> None:
         mod = _load()
-        names = mod._claude_mcp_names()
-        assert {"codegraph", "vision", "keenable"} <= names
+        rep = mod.Report()
+        mod.check_contract(rep)
+        crits = [i for i in rep.items if i["level"] == "crit"]
+        assert crits == [], crits
 
-    def test_http_reachable_whitelist(self) -> None:
+    def test_farm_real_repo_no_crit(self) -> None:
         mod = _load()
-        ok, code = mod._http_reachable("https://api.keenable.ai/mcp", 4, {200, 405, 401})
-        assert isinstance(ok, bool) and code in (200, 401, 405, 0)
+        rep = mod.Report()
+        mod.check_farm(rep)
+        crits = [i for i in rep.items if i["level"] == "crit"]
+        assert crits == [], crits
 
 
 class TestReadOnly:
     def test_no_repo_mutation(self) -> None:
         before = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain"],
                                 capture_output=True, text=True).stdout
-        run()
+        run("--offline", "--check")
         after = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain"],
                                capture_output=True, text=True).stdout
-        assert before == after  # V10：巡检不得改动仓库
+        assert before == after

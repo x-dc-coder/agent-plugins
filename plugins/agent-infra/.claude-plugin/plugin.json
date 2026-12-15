@@ -1,0 +1,8 @@
+{
+  "name": "agent-infra",
+  "version": "1.0.0",
+  "description": "Agent infrastructure management and gateway diagnostics.",
+  "author": {
+    "name": "x-dc"
+  }
+}

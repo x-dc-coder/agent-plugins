@@ -1,30 +1,27 @@
 #!/usr/bin/env python3
-"""assets-doctor — 全资产健康巡检 + CI 闸门（与 skills-sync/skillctl 同族）。
+"""assets-doctor — Lean v2 插件资产健康巡检 + CI 闸门（只读）。
 
-分工（严格不重叠）：
-  skills-sync  物化农场软链        skillctl  技能生命周期（lint/inventory/remove）
-  family-apply 族群标记物化        skill-doctor.mjs  单技能 bin/daemon/venv 探针
-  skill-update-check.py  版本更新检查
-  assets-doctor（本脚本）= 编排上述 + 补它们没有的检查，独占 CI 闸门（退出码）。
+检查范围（R01–R05, R09, R14–R20, R32–R39, R55, R57）：
+  (a) contract  4 插件 / 5 活跃技能 / 4 图表辅助目录；R05 退役技能回流；R14/R15 frontmatter；
+                R18 个人路径与仓库路径扫描；R09 禁止 agents/；R32 2 MCP；R37 10 CLI
+  (b) farm      agent-map.yaml 插件技能布局与磁盘一致性（plugins/<plugin>/skills/<skill>）
+  (c) cli       registry.yaml 10 个保留 CLI 声明契约（实机可用性由 scripts/doctor 负责）
+  (d) mcp       codegraph 全局临时 stdio 声明、context7 官方托管、禁止 SSE/serverUrl
+  (e) models    模型渠道声明（文档：docs/engineering/design/0001-governance-model-channels.md）
+  (f) app_roots App 自管根计数基线（若 registry.yaml 声明）
+  (g) landing   着陆区居民（若 registry.yaml 声明）
 
-七组检查：
-  (a) contract  技能契约缺口：400 行门禁 / name==目录名 / 唯一性 / 私有字段 / description 超长
-  (b) farm      农场漂移（解析 skills-sync --check stdout，自定退出码）
-  (c) cli       外部 CLI 健康 + config_loads（codex/grok/claude/dsh 的配置能否加载）
-  (d) mcp       MCP 期望矩阵对账 + codegraph 索引新鲜度 + 会话注入 server 差分
-  (e) models    模型渠道：注册一致性 / env key 存在（不打印值）/ 上游可达 / 到期 / provider 悬空
-  (f) app_roots App 自管根基线计数 + 与主库重名
-  (g) landing   着陆区 ~/.agents/skills 居民对账（Orca 官方技能预期常驻，其他来源评估收编）
+文档依据：
+  - docs/engineering/design/0001-governance-model-channels.md
+  - docs/engineering/design/0002-governance-env-dependencies.md
+  - docs/engineering/spec/0001-plugin-cross-platform-standard.md
 
 用法：
-  cd ~/projects/dc-skills && uv run python scripts/assets-doctor            # 人读报告
-  uv run python scripts/assets-doctor --check        # CI：⚠️→1 / 🚨→2 / 全绿→0
-  uv run python scripts/assets-doctor --check --strict   # 警告也算失败
-  uv run python scripts/assets-doctor --json        # 机器可读
-  uv run python scripts/assets-doctor --offline     # 跳过网络检查（标 💤）
-  uv run python scripts/assets-doctor --only models,mcp
-  uv run python scripts/assets-doctor --deep        # MCP 真握手（贵，默认关）
-铁律：只读；绝不打印密钥（只输出 SET(len=N)/UNSET）；网络失败最高 ⚠️（本地服务不可达才 🚨）。
+  uv run python scripts/assets-doctor --check --offline
+  uv run python scripts/assets-doctor --check --offline --json
+  uv run python scripts/assets-doctor --only contract,mcp,cli
+  uv run python scripts/assets-doctor --check --offline --export-snapshot --html
+铁律：只读；绝不打印密钥（只输出 SET(len=N)/UNSET）。
 """
 
 from __future__ import annotations
@@ -33,16 +30,25 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 
 # 支持同目录导入 farm_model 与 snapshot
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from farm_model import FarmModelError, iter_members
+from farm_model import (
+    CORE_PLUGINS,
+    FarmModelError,
+    collect_manifest_issues,
+    iter_plugins,
+    iter_skills,
+)
 from snapshot import build_snapshot, export_snapshot, render_html_dashboard
 
 try:
@@ -53,8 +59,52 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = ROOT / "registry.yaml"
 AGENT_MAP = ROOT / "agent-map.yaml"
+MODEL_CHANNELS_DOC = ROOT / "docs" / "engineering" / "design" / "0001-governance-model-channels.md"
+ENV_DEPENDENCIES_DOC = ROOT / "docs" / "engineering" / "design" / "0002-governance-env-dependencies.md"
 SKILL_MD = re.compile(r"^---\r?\n([\s\S]*?)\r?\n---", re.M)
 GROUPS = ["contract", "farm", "cli", "mcp", "models", "app_roots", "landing"]
+
+EXPECTED_HELPERS = {"diagram-er", "diagram-module", "diagram-sequence", "diagram-usecase"}
+RETIRED_SKILLS = {
+    "thesis-writing", "thesis-ref-check", "md-to-thesis-latex", "paper-metrics",
+    "paper-reader", "design-ui", "design-diagram", "design-dataviz", "programming",
+    "debugging", "git-master", "remove-ai-slops", "test-guardian", "codegraph-explore",
+    "orca-orchestration", "unified-search", "kimi-webbridge", "vision-workflow",
+    "drawio-xml", "unified-gateway", "agent-balances", "db-skill", "word-extractor",
+    "wsl-windows-bridge", "proxy-ops", "cloudreve-storage", "dc-skill-creator",
+}
+RETIRED_DIAGRAM_DIRS = {"diagram-ers", "diagram-draft"}
+EXPECTED_MCPS = {"codegraph", "context7"}
+RETIRED_MCPS = {
+    "keenable", "vision", "browser", "zai-web-search", "zai-vision", "github", "tasks",
+}
+EXPECTED_CLIS = (
+    "uv", "node", "git", "gh", "mmdc", "graph-easy",
+    "codegraph", "grok", "codex", "claude",
+)
+RETIRED_CLIS = {
+    "keenable", "lark-cli", "dsh", "orca-ide", "zcode", "xelatex", "officecli", "mysql",
+}
+
+FRONTMATTER_FIELDS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
+LEGACY_FRONTMATTER_FIELDS = {"disable-model-invocation"}
+LEGACY_METADATA_KYES = {"family", "role", "load-mode"}
+
+FORBIDDEN_PATHS = {
+    "/home/": "个人 /home 路径",
+    "~/projects/": "个人项目路径",
+    "//wsl.localhost/": "WSL UNC 路径",
+    "docs/specs/": "仓库 docs/specs 引用",
+    "docs/arch/": "仓库 docs/arch 引用",
+    "agents.md": "仓库 AGENTS.md 引用",
+}
+DRIVE_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]")
+IGNORED_SCAN_DIRS = {".venv", "__pycache__", ".pytest_cache", "node_modules", ".git", "skills-output"}
+TEXT_SUFFIXES = {
+    ".md", ".markdown", ".py", ".pyi", ".mjs", ".cjs", ".js", ".ts", ".tsx",
+    ".json", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".sh", ".ps1",
+    ".txt", ".sql", ".html", ".css", ".xml",
+}
 
 
 class Report:
@@ -82,197 +132,358 @@ def run_cmd(args: list[str], timeout: int = 8) -> tuple[int, str]:
 
 
 def load_registry() -> dict:
-    return yaml.safe_load(REGISTRY.read_text(encoding="utf-8"))
+    return yaml.safe_load(REGISTRY.read_text(encoding="utf-8")) or {}
 
 
-# ── (a) 技能契约缺口 ────────────────────────────────────────────────────────
+def _load_yaml(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return data if isinstance(data, dict) else {}
+
+
+def _read_text(path: Path) -> str:
+    return path.read_bytes().decode("utf-8-sig", errors="replace")
+
+
+def _iter_scan_files(root: Path) -> list[Path]:
+    files: list[Path] = []
+    if not root.is_dir():
+        return files
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        rel_parts = path.relative_to(root).parts
+        if any(part in IGNORED_SCAN_DIRS for part in rel_parts[:-1]):
+            continue
+        if path.suffix.lower() not in TEXT_SUFFIXES:
+            continue
+        files.append(path)
+    return files
+
+
+def _split_frontmatter(text: str) -> tuple[dict | None, str]:
+    match = SKILL_MD.match(text)
+    if not match:
+        return None, ""
+    try:
+        data = yaml.safe_load(match.group(1)) or {}
+    except yaml.YAMLError as err:
+        return {"__yaml_error__": str(err)}, match.group(1)
+    return (data if isinstance(data, dict) else {"__yaml_error__": "frontmatter 非映射"}, match.group(1))
+
+
+def _forbidden_sse(node: Any) -> list[str]:
+    problems: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            key_l = str(key).lower()
+            if key_l == "serverurl":
+                problems.append("禁止 serverUrl 字段（R35）")
+            if key_l in ("type", "transport") and isinstance(value, str) and value.lower() == "sse":
+                problems.append("禁止 SSE 传输（R35）")
+            if isinstance(value, str) and "/sse" in value.lower():
+                problems.append(f"禁止 /sse 端点: {value}（R35）")
+            problems.extend(_forbidden_sse(value))
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            problems.extend(_forbidden_sse(item))
+    elif isinstance(node, str) and "/sse" in node.lower():
+        problems.append(f"禁止 /sse 端点: {node}（R35）")
+    return problems
+
+
+# ── (a) 技能与插件契约 ──────────────────────────────────────────────────────
 
 def check_contract(rep: Report) -> None:
     g = "contract"
-    skills = sorted(p for p in ROOT.iterdir() if p.is_dir() and (p / "SKILL.md").exists())
-    names: list[str] = []
-    for d in skills:
-        txt = (d / "SKILL.md").read_text(encoding="utf-8", errors="replace")
-        m = SKILL_MD.match(txt)
-        if not m:
-            rep.add(g, "crit", d.name, "SKILL.md 无 frontmatter（B1）")
+    root = ROOT
+    agent_map = _load_yaml(AGENT_MAP)
+    registry = _load_yaml(REGISTRY)
+    plugins_root = root / "plugins"
+    issues_found = False
+
+    def crit(name: str, msg: str) -> None:
+        nonlocal issues_found
+        issues_found = True
+        rep.add(g, "crit", name, msg)
+
+    # R01/R02/R47 动态清单契约（核心基线 + 私有 standalone/incubating 插件）
+    try:
+        manifest_issues = collect_manifest_issues(agent_map, root=root)
+    except FarmModelError as err:
+        manifest_issues = [("R01", str(err))]
+    for rule, message in manifest_issues:
+        crit("manifest-contract", f"{message}（{rule}）")
+
+    configured_plugins = agent_map.get("plugins") if isinstance(agent_map.get("plugins"), dict) else {}
+    if plugins_root.is_dir():
+        unregistered = sorted(
+            p.name for p in plugins_root.iterdir()
+            if p.is_dir() and p.name not in configured_plugins
+        )
+        if unregistered:
+            crit("plugins-layout", f"plugins/ 下存在未登记插件目录: {unregistered}（R01）")
+
+    # R05 退役集合
+    retired_map = set(agent_map.get("retired") or [])
+    if len(retired_map) != 27 or retired_map != RETIRED_SKILLS:
+        crit("retired-set", "agent-map.yaml 必须冻结精确的 27 个退役技能（R05）")
+    forbidden_dirs = RETIRED_SKILLS | RETIRED_DIAGRAM_DIRS | {"drawio-xml"}
+
+    # R01 活跃技能布局（按 agent-map.yaml 动态核对）
+    skill_files = sorted(plugins_root.glob("*/skills/*/SKILL.md")) if plugins_root.is_dir() else []
+    actual_skills: dict[str, set[str]] = {}
+    for sf in skill_files:
+        plugin_id = sf.relative_to(plugins_root).parts[0]
+        actual_skills.setdefault(plugin_id, set()).add(sf.parent.name)
+    for plugin_id, cfg in configured_plugins.items():
+        if not isinstance(cfg, dict):
             continue
-        try:
-            fm = yaml.safe_load(m.group(1)) or {}
-        except yaml.YAMLError as e:
-            rep.add(g, "crit", d.name, f"frontmatter YAML 错误: {e}")
+        expected_skills = {str(skill) for skill in (cfg.get("skills") or [])}
+        if actual_skills.get(plugin_id, set()) != expected_skills:
+            crit(plugin_id, f"技能目录与 agent-map.yaml 归属不一致: 期望 {sorted(expected_skills)}，"
+                            f"实际 {sorted(actual_skills.get(plugin_id, set()))}（R01）")
+
+    # 退役目录/技能回流 + agents/ 目录（R05/R09）
+    if plugins_root.is_dir():
+        for path in sorted(plugins_root.rglob("*")):
+            if path.is_dir() and path.name in forbidden_dirs:
+                crit("retired-skills", f"退役目录进入 plugins/: {path.relative_to(root).as_posix()}（R05）")
+            if path.is_dir() and path.name == "agents":
+                crit("agents-dir", f"禁止 agents/ 目录: {path.relative_to(root).as_posix()}（R09）")
+            if path.is_file() and path.name.lower() == "agents.md":
+                crit("agents-file", f"禁止自定义代理文件: {path.relative_to(root).as_posix()}（R09）")
+
+    # R03/R04 图表辅助目录
+    scripts_root = plugins_root / "diagram-drawing" / "skills" / "diagram" / "scripts"
+    helper_dirs = {p.name for p in scripts_root.iterdir() if p.is_dir()} if scripts_root.is_dir() else set()
+    if helper_dirs != EXPECTED_HELPERS:
+        crit("diagram-helpers", f"图表辅助目录必须精确为 4 个: {sorted(EXPECTED_HELPERS)}（R03/R04）")
+    for helper in sorted(helper_dirs):
+        if list((scripts_root / helper).rglob("SKILL.md")):
+            crit("diagram-helpers", f"辅助目录 {helper} 不得包含 SKILL.md（R03）")
+    for helper in sorted(RETIRED_DIAGRAM_DIRS):
+        if (scripts_root / helper).exists():
+            crit("diagram-helpers", f"退役图表能力仍在位: {helper}（R04）")
+
+    # R18 个人/仓库路径扫描
+    for path in _iter_scan_files(plugins_root):
+        text = _read_text(path)
+        rel = path.relative_to(root).as_posix()
+        lowered = text.lower()
+        for needle, label in FORBIDDEN_PATHS.items():
+            if needle in lowered:
+                crit("personal-paths", f"{rel} 含{label}: {needle}（R18）")
+        if DRIVE_PATH.search(text):
+            crit("personal-paths", f"{rel} 含固定盘符路径（R18）")
+
+    # 逐个技能 frontmatter 契约（R14/R15/R16）
+    names: list[str] = []
+    for sf in skill_files:
+        plugin_id = sf.relative_to(plugins_root).parts[0]
+        skill_name = sf.parent.name
+        txt = _read_text(sf)
+        fm, _ = _split_frontmatter(txt)
+        if not fm:
+            crit(skill_name, "SKILL.md 无 frontmatter（R14）")
+            continue
+        if fm.get("__yaml_error__"):
+            crit(skill_name, f"frontmatter YAML 错误: {fm['__yaml_error__']}")
             continue
         name = str(fm.get("name") or "")
         names.append(name)
-        if name != d.name:
-            rep.add(g, "crit", d.name, f"name({name}) != 目录名（agentskills 规范硬约束）")
+        if name != skill_name:
+            crit(skill_name, f"name({name}) != 目录名（R14）")
+        if skill_name in RETIRED_SKILLS:
+            crit(skill_name, f"退役技能进入活跃集合: {skill_name}（R05）")
+        visibility = str((configured_plugins.get(plugin_id) or {}).get("visibility") or "private")
+        limit = 500 if visibility == "public" else 1024
         desc = str(fm.get("description") or "")
-        if len(desc) > 1024:
-            rep.add(g, "crit", d.name, f"description {len(desc)} 字符 > 1024")
+        if not desc:
+            crit(skill_name, "description 必须非空（R14）")
+        elif len(desc) > limit:
+            crit(skill_name, f"description {len(desc)} 字符 > {limit}（R14）")
         lines = txt.count("\n") + (0 if txt.endswith("\n") else 1)
         if lines > 400:
-            rep.add(g, "warn", d.name, f"SKILL.md {lines} 行 > 400 门禁（B7a，应拆 references/）")
-        priv = sorted(set(fm) - {"name", "description", "license", "compatibility",
-                                 "metadata", "allowed-tools", "disable-model-invocation"})
-        if priv:
-            rep.add(g, "warn", d.name, f"非规范顶层字段: {priv}")
-        dmi = fm.get("disable-model-invocation")
-        meta = fm.get("metadata") or {}
-        if dmi is True and meta.get("load-mode") != "manual":
-            rep.add(g, "warn", d.name, "disable-model-invocation 缺 metadata.load-mode: manual（B3 例外）")
+            rep.add(g, "warn", skill_name, f"SKILL.md {lines} 行 > 400 门禁（R16，应拆 references/）")
+        extra = sorted(set(fm) - FRONTMATTER_FIELDS)
+        if extra:
+            crit(skill_name, f"非规范 top-level 字段: {extra}（R14）")
+        meta = fm.get("metadata") if isinstance(fm.get("metadata"), dict) else {}
+        if not isinstance(fm.get("metadata"), dict):
+            crit(skill_name, "metadata 必须为 string→string 映射（R14）")
+        elif any(not isinstance(k, str) or not isinstance(v, str) for k, v in meta.items()):
+            crit(skill_name, "metadata 必须为 string→string 映射（R14）")
+        if meta.get("plugin") != plugin_id:
+            crit(skill_name, f"metadata.plugin 应为 {plugin_id}（R15）")
+        if not meta.get("version"):
+            crit(skill_name, "缺少 metadata.version（R15）")
+        for legacy in LEGACY_METADATA_KYES:
+            if legacy in meta:
+                crit(skill_name, f"Lean v2 禁止 metadata.{legacy}（R14）")
+        for field in ("requires-bins", "related-skills"):
+            if field in meta and not isinstance(meta.get(field), str):
+                crit(skill_name, f"metadata.{field} 必须为逗号分隔字符串（R15）")
+    for legacy_top in LEGACY_FRONTMATTER_FIELDS:
+        for sf in skill_files:
+            fm, _ = _split_frontmatter(_read_text(sf))
+            if isinstance(fm, dict) and legacy_top in fm:
+                crit(sf.parent.name, f"Lean v2 禁止顶层 {legacy_top}（R14）")
     dup = {n for n in names if names.count(n) > 1}
     if dup:
-        rep.add(g, "crit", "name-uniqueness", f"主库内重名: {sorted(dup)}")
-    else:
-        rep.add(g, "ok", "contract", f"{len(skills)} 技能契约巡检完成（命名/1024/400 行/私有字段）")
+        crit("name-uniqueness", f"活跃技能重名: {sorted(dup)}（R01）")
+
+    # R32/R34/R35 MCP 数量与策略
+    mcps = agent_map.get("mcps") if isinstance(agent_map.get("mcps"), dict) else {}
+    if set(mcps) != EXPECTED_MCPS:
+        crit("mcp-policy", f"MCP 必须精确保留 2 个: {sorted(EXPECTED_MCPS)}（实际 {sorted(mcps)}，R32）")
+    reg_mcp = registry.get("mcp") or []
+    reg_mcp_names = [str(e.get("name")) for e in reg_mcp if isinstance(e, dict)]
+    if set(reg_mcp_names) != EXPECTED_MCPS or len(reg_mcp) != 2:
+        crit("mcp-policy", f"registry.yaml 的 mcp 必须精确为 2 个: {sorted(EXPECTED_MCPS)}（R32）")
+    codegraph = mcps.get("codegraph") if isinstance(mcps.get("codegraph"), dict) else {}
+    expected_codegraph = {
+        "scope": "global_temporary",
+        "transport": "stdio",
+        "command": "codegraph",
+        "args": ["serve", "--mcp"],
+        "plugin": None,
+    }
+    if codegraph != expected_codegraph:
+        crit("mcp-policy", "codegraph 必须为 global_temporary / stdio / codegraph serve --mcp（R33/R57）")
+    context7 = mcps.get("context7") if isinstance(mcps.get("context7"), dict) else {}
+    if context7.get("managed_by") != "official_marketplace" or context7.get("plugin") is not None:
+        crit("mcp-policy", "context7 必须由官方 Marketplace 管理且不绑定本地插件（R34）")
+    wrapper_keys = {"command", "args", "transport", "type", "url", "serverUrl", "env", "headers"} & set(context7)
+    if wrapper_keys:
+        crit("mcp-policy", f"不得为 context7 生成自定义包装: {sorted(wrapper_keys)}（R34）")
+    for problem in _forbidden_sse(mcps) + _forbidden_sse(reg_mcp):
+        crit("mcp-policy", problem)
+
+    # R37/R38 CLI 数量冻结
+    cli_entries = registry.get("cli") or []
+    cli_names = [str(e.get("name")) for e in cli_entries if isinstance(e, dict)]
+    if len(cli_entries) != len(EXPECTED_CLIS) or set(cli_names) != set(EXPECTED_CLIS):
+        crit("cli-policy", f"registry.yaml 必须精确覆盖 10 个保留 CLI: {list(EXPECTED_CLIS)}（R37）")
+    if len(cli_names) != len(set(cli_names)):
+        crit("cli-policy", "registry.yaml 存在重复 CLI 名称（R37）")
+    retired_found = sorted(set(cli_names) & RETIRED_CLIS)
+    if retired_found:
+        crit("cli-policy", f"registry.yaml 含退役 CLI: {retired_found}（R38）")
+
+    if not issues_found:
+        rep.add(g, "ok", "contract",
+                f"{len(configured_plugins)} 个插件（含 4 个核心插件）/ {len(skill_files)} 个活跃技能 / "
+                "4 图表辅助目录 / 2 MCP / 10 CLI 契约巡检完成")
 
 
-# ── (b) 农场漂移 ────────────────────────────────────────────────────────────
+# ── (b) 插件技能布局与农场一致性 ─────────────────────────────────────────────
 
 def check_farm(rep: Report) -> None:
     g = "farm"
-    code, out = run_cmd(["uv", "run", "python", "scripts/skills-sync", "--check"], timeout=60)
-    drift = [ln for ln in out.splitlines() if re.match(r"^\s+[-+] ", ln)]
-    hard = [ln for ln in out.splitlines() if re.match(r"^\s+! ", ln)]
-    fam = [ln for ln in out.splitlines() if ln.startswith("[families]")]
-    if hard:
-        for ln in hard:
-            rep.add(g, "crit", "farm", ln.strip())
-    if drift:
-        for ln in drift[:10]:
-            rep.add(g, "warn", "farm", f"漂移: {ln.strip()}")
-        if len(drift) > 10:
-            rep.add(g, "warn", "farm", f"…另 {len(drift) - 10} 条漂移")
-    if fam and "一致" not in fam[0]:
-        rep.add(g, "crit", "families", fam[0])
+    root = ROOT
+    agent_map = _load_yaml(AGENT_MAP)
+    problems_before = len([i for i in rep.by(g) if i["level"] == "crit"])
+    try:
+        plugins = list(iter_plugins(agent_map, root=root))
+        specs = list(iter_skills(agent_map, root=root))
+    except FarmModelError as err:
+        rep.add(g, "crit", "farm-model", f"插件模型校验失败: {err}")
+        return
 
-    # 族群与 standalone 依赖及三标记断言
-    if AGENT_MAP.exists():
-        try:
-            m_data = yaml.safe_load(AGENT_MAP.read_text(encoding="utf-8")) or {}
-            reg_data = yaml.safe_load(REGISTRY.read_text(encoding="utf-8")) or {}
-            reg_cli = {item["name"] for item in reg_data.get("cli") or []}
-            agent_mcps = set((m_data.get("mcps") or {}).keys())
-
-            # 1. 族群依赖闭包断言：families.<name>.requires.cli ⊆ registry.cli, requires.mcp ⊆ agent-map.mcps
-            for fname, fcfg in (m_data.get("families") or {}).items():
-                if not isinstance(fcfg, dict):
-                    continue
-                req = fcfg.get("requires") or {}
-                req_cli = req.get("cli") or []
-                missing_cli = [c for c in req_cli if c not in reg_cli]
-                if missing_cli:
-                    rep.add(g, "crit", f"family:{fname}", f"requires.cli 存在未登记 CLI: {missing_cli}")
-
-                req_mcp = req.get("mcp") or []
-                missing_mcp = [m for m in req_mcp if m not in agent_mcps]
-                if missing_mcp:
-                    rep.add(g, "crit", f"family:{fname}", f"requires.mcp 存在未纳管 MCP: {missing_mcp}")
-
-            # 2. Standalone 与 Member 技能三标记断言
-            for spec in iter_members(m_data, root=ROOT):
-                skill_dir = spec.skill_path
-                if not skill_dir.is_dir():
-                    continue
-                skill_md = skill_dir / "SKILL.md"
-                if not skill_md.is_file():
-                    continue
-                txt = skill_md.read_text(encoding="utf-8", errors="replace")
-                mt = SKILL_MD.match(txt)
-                if not mt:
-                    continue
-                try:
-                    fm = yaml.safe_load(mt.group(1)) or {}
-                except yaml.YAMLError:
-                    continue
-
-                meta = fm.get("metadata") or {}
-                dmi = fm.get("disable-model-invocation") is True
-                oa_path = skill_dir / "agents" / "openai.yaml"
-
-                if spec.role == "standalone":
-                    if meta.get("family") is not None:
-                        rep.add(g, "crit", spec.name, f"standalone 技能不应包含 metadata.family（当前: {meta.get('family')}）")
-                    if spec.load_mode == "manual":
-                        if meta.get("load-mode") != "manual":
-                            rep.add(g, "crit", spec.name, "standalone manual 技能缺 metadata.load-mode: manual")
-                        if not dmi:
-                            rep.add(g, "crit", spec.name, "standalone manual 技能缺 disable-model-invocation: true")
-                        if not oa_path.exists():
-                            rep.add(g, "crit", spec.name, "standalone manual 技能缺 agents/openai.yaml")
-                        else:
-                            try:
-                                od = yaml.safe_load(oa_path.read_text(encoding="utf-8")) or {}
-                                if (od.get("policy") or {}).get("allow_implicit_invocation") is not False:
-                                    rep.add(g, "crit", spec.name, "standalone manual openai.yaml 未禁隐式调用")
-                            except yaml.YAMLError:
-                                rep.add(g, "crit", spec.name, "standalone manual openai.yaml 语法损坏")
-                    elif spec.load_mode == "auto":
-                        if dmi:
-                            rep.add(g, "crit", spec.name, "standalone auto 技能不应有 disable-model-invocation")
-                        if oa_path.exists():
-                            rep.add(g, "crit", spec.name, "standalone auto 技能不应有 agents/openai.yaml")
-        except FarmModelError as err:
-            rep.add(g, "crit", "farm-model", f"农场模型校验失败: {err}")
-        except Exception as e:
-            rep.add(g, "crit", "farm-assert", f"农场模型断言异常: {e}")
-
-    if not drift and not hard and not [i for i in rep.by(g) if i["level"] == "crit"]:
-        rep.add(g, "ok", "farm", "农场零漂移（skills-sync --check）" +
-                ("；族群标记一致" if fam else ""))
-
-
-# ── (c) CLI 健康 ────────────────────────────────────────────────────────────
-
-OK_NONZERO = {"graph-easy", "mysql"}  # --version 退出码非零属正常的白名单
-
-
-def check_cli(rep: Report, reg: dict, deep: bool) -> None:
-    g = "cli"
-    import shutil
-    env_md = ROOT / "docs" / "arch" / "环境依赖.md"
-    baselines: dict[str, str] = {}
-    if env_md.exists():
-        in_cli_table = False
-        for line in env_md.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.startswith("## "):
-                in_cli_table = "依赖登记表" in line  # 只解析 CLI 依赖表，避免误收 MCP 表同名行
-                continue
-            if not in_cli_table:
-                continue
-            m = re.match(r"^\|\s*`?([A-Za-z0-9_.-]+)`?(?:\s*/\s*[A-Za-z0-9_.-]+)?\s*\|\s*([^|]+?)\s*\|", line)
-            if m:
-                baselines[m.group(1)] = m.group(2).split("/")[0].strip()
-    for item in reg.get("cli") or []:
-        name, bin_ = item["name"], item["bin"]
-        path = shutil.which(bin_)
-        if not path:
-            rep.add(g, "warn", name, f"bin 不在 PATH: {bin_}")
+    retired = set(agent_map.get("retired") or []) | set(agent_map.get("retired_diagram_helpers") or [])
+    for spec in specs:
+        d = spec.skill_path
+        if not d.is_dir():
+            rep.add(g, "crit", spec.name, f"技能目录缺失: {d}")
             continue
-        # config_loads 断言（2026-09-24 事故后必检）
-        if "config_loads" in (item.get("asserts") or []):
-            cc, cout = run_cmd(item["check_cmd"].split())
-            bad = ("✗ config" in cout or "Error loading" in cout
-                   or "could not be loaded" in cout or cc == 127)
-            if bad:
-                rep.add(g, "crit", name,
-                        f"配置无法加载（{item['check_cmd']}）—— 该客户端可能全量不可用",
-                        hint="修复后重跑；参见 技能管理.md 风险台账")
-                continue
-        if "version_probe" in (item.get("asserts") or []):
-            cc, cout = run_cmd([bin_, "--version"])
-            ver = cout.strip().splitlines()[0][:40] if cout.strip() else ""
-            if cc not in (0,) and name not in OK_NONZERO and not ver:
-                rep.add(g, "warn", name, f"--version 异常（exit {cc}）")
-            elif name in baselines and ver and baselines[name] not in ver:
-                rep.add(g, "warn", name,
-                        f"环境依赖.md 登记 {baselines[name]} ≠ 实际 {ver!r}（漂移，建议同步登记）")
-            elif name not in baselines:
-                rep.add(g, "warn", name, f"未登记 环境依赖.md 基线（实际 {ver!r}）")
-    rep.add(g, "ok", "cli-summary", f"{len(reg.get('cli') or [])} 个外部 CLI 巡检完成")
+        skill_md = d / "SKILL.md"
+        if not skill_md.is_file():
+            rep.add(g, "crit", spec.name, "SKILL.md 缺失")
+            continue
+        fm, _ = _split_frontmatter(_read_text(skill_md))
+        if not fm or fm.get("__yaml_error__"):
+            rep.add(g, "crit", spec.name, "frontmatter 缺失或 YAML 错误")
+            continue
+        meta = fm.get("metadata") if isinstance(fm.get("metadata"), dict) else {}
+        if meta.get("plugin") != spec.plugin:
+            rep.add(g, "crit", spec.name, f"metadata.plugin 应为 {spec.plugin}（R15）")
+        if not meta.get("version"):
+            rep.add(g, "crit", spec.name, "缺少 metadata.version（R15）")
+        for legacy in LEGACY_METADATA_KYES:
+            if legacy in meta:
+                rep.add(g, "crit", spec.name, f"不应包含 metadata.{legacy}（Lean v2）")
+        if "disable-model-invocation" in fm:
+            rep.add(g, "crit", spec.name, "不应包含 disable-model-invocation（Lean v2）")
+        if (d / "agents" / "openai.yaml").exists() or (d / "agents").is_dir():
+            rep.add(g, "crit", spec.name, "禁止 agents/ 或 agents/openai.yaml（R09）")
+        if spec.name in retired:
+            rep.add(g, "crit", spec.name, f"退役技能进入活跃插件（R05）")
+
+    # 反向扫描：plugins 下未登记插件/技能/退役目录
+    plugins_root = root / "plugins"
+    registered = {spec.name for spec in specs}
+    registered_plugins = {plugin.plugin_id for plugin in plugins}
+    if plugins_root.is_dir():
+        for child in sorted(plugins_root.iterdir()):
+            if child.is_dir() and child.name not in registered_plugins:
+                rep.add(g, "crit", child.name, "plugins 下存在未登记插件目录")
+        for sf in sorted(plugins_root.glob("*/skills/*/SKILL.md")):
+            if sf.parent.name in retired:
+                rep.add(g, "crit", sf.parent.name, "退役技能目录进入 plugins（R05）")
+            elif sf.parent.name not in registered:
+                rep.add(g, "crit", sf.parent.name, "plugins 下存在未登记技能目录")
+        for plugin in plugins:
+            for helper in plugin.helper_dirs:
+                if helper in retired:
+                    rep.add(g, "crit", helper, f"退役辅助目录仍被声明（R04）")
+                elif not list((plugin.plugin_path / "skills").glob(f"*/scripts/{helper}")):
+                    rep.add(g, "crit", helper, f"辅助目录缺失: {helper}")
+
+    public_plugins = {plugin.plugin_id for plugin in plugins if plugin.visibility == "public"}
+    if public_plugins != {"diagram-drawing"}:
+        rep.add(g, "crit", "public-set",
+                f"visibility: public 集合必须精确为 diagram-drawing，实际为 {sorted(public_plugins)}（R47）")
+
+    configured_plugins = agent_map.get("plugins") if isinstance(agent_map.get("plugins"), dict) else {}
+    for core_plugin, core_skills in CORE_PLUGINS.items():
+        cfg = configured_plugins.get(core_plugin)
+        if not isinstance(cfg, dict):
+            rep.add(g, "crit", core_plugin, f"缺少核心插件: {core_plugin}（R01）")
+            continue
+        present_skills = set(cfg.get("skills") or [])
+        for core_skill in core_skills:
+            if core_skill not in present_skills:
+                rep.add(g, "crit", core_plugin, f"核心插件 {core_plugin} 缺少核心技能: {core_skill}（R01）")
+
+    problems_after = len([i for i in rep.by(g) if i["level"] == "crit"])
+    if problems_after == problems_before:
+        rep.add(g, "ok", "farm",
+                f"{len(plugins)} 插件 / {len(specs)} 活跃技能布局一致（plugins/<plugin>/skills/<skill>）")
 
 
-# ── (d) MCP 健康 ────────────────────────────────────────────────────────────
+# ── (c) CLI 声明契约（R37/R57，实机检测由 scripts/doctor 执行） ─────────────────
+
+def check_cli(rep: Report, reg: dict, deep: bool = False) -> None:
+    g = "cli"
+    entries = reg.get("cli") or []
+    names = [str(item.get("name")) for item in entries if isinstance(item, dict)]
+    if len(entries) != len(EXPECTED_CLIS) or set(names) != set(EXPECTED_CLIS):
+        rep.add(g, "crit", "cli-policy", f"registry.yaml 必须精确覆盖 10 个保留 CLI（R37）")
+        return
+    retired = sorted(set(names) & RETIRED_CLIS)
+    if retired:
+        rep.add(g, "crit", "cli-policy", f"registry.yaml 含退役 CLI: {retired}（R38）")
+        return
+    if not ENV_DEPENDENCIES_DOC.is_file():
+        rep.add(g, "warn", "env-doc", f"缺少环境依赖登记文档: {ENV_DEPENDENCIES_DOC.relative_to(ROOT).as_posix()}")
+    rep.add(g, "ok", "cli-summary",
+            f"{len(entries)} 个保留 CLI 声明契约完成（文档: docs/engineering/design/0002-governance-env-dependencies.md；"
+            f"实机探测见 scripts/doctor）")
+
+
+# ── (d) MCP 策略与安全 ──────────────────────────────────────────────────────
 
 def _claude_mcp_names() -> set[str]:
     p = Path.home() / ".claude.json"
@@ -289,35 +500,78 @@ def _grok_mcp_names() -> set[str]:
     p = Path.home() / ".grok" / "config.toml"
     if not p.exists():
         return set()
-    names = set(re.findall(r"^\[mcp_servers\.([A-Za-z0-9_-]+)\]", p.read_text(encoding="utf-8"), re.M))
-    return names
+    return set(re.findall(r"^\[mcp_servers\.([A-Za-z0-9_-]+)\]", p.read_text(encoding="utf-8"), re.M))
 
 
-def _dsh_mcp_names() -> set[str]:
-    """~/.dsh/cordis.patch.yml：递归查 config.serverName（顶层 [{insert:[rows]}]）。"""
-    p = Path.home() / ".dsh" / "cordis.patch.yml"
-    if not p.exists():
-        return set()
-    try:
-        data = yaml.safe_load(p.read_text(encoding="utf-8")) or []
-    except yaml.YAMLError:
-        return set()
-    names: set[str] = set()
+def check_mcp(rep: Report, reg: dict | None = None, offline: bool = True, deep: bool = False) -> None:
+    g = "mcp"
+    root = ROOT
+    agent_map = _load_yaml(AGENT_MAP)
+    registry = reg if reg is not None else _load_yaml(REGISTRY)
+    crit_count_before = len([i for i in rep.by(g) if i["level"] == "crit"])
 
-    def walk(node) -> None:
-        if isinstance(node, dict):
-            cfg = node.get("config")
-            if isinstance(cfg, dict) and cfg.get("serverName"):
-                names.add(str(cfg["serverName"]))
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v)
+    mcps = agent_map.get("mcps") if isinstance(agent_map.get("mcps"), dict) else {}
+    if set(mcps) != EXPECTED_MCPS:
+        rep.add(g, "crit", "mcp-policy", f"agent-map.yaml 必须精确保留 2 个 MCP: {sorted(EXPECTED_MCPS)}（R32）")
+    reg_mcp = registry.get("mcp") or []
+    reg_names = [str(e.get("name")) for e in reg_mcp if isinstance(e, dict)]
+    if set(reg_names) != EXPECTED_MCPS:
+        rep.add(g, "crit", "mcp-policy", f"registry.yaml 必须精确保留 2 个 MCP: {sorted(EXPECTED_MCPS)}（R32）")
+    retired = sorted((set(mcps) | set(reg_names)) & RETIRED_MCPS)
+    if retired:
+        rep.add(g, "crit", "mcp-policy", f"退役 MCP 回流: {retired}（R32）")
 
-    walk(data)
-    return names
+    codegraph = mcps.get("codegraph") if isinstance(mcps.get("codegraph"), dict) else {}
+    if codegraph != {
+        "scope": "global_temporary",
+        "transport": "stdio",
+        "command": "codegraph",
+        "args": ["serve", "--mcp"],
+        "plugin": None,
+    }:
+        rep.add(g, "crit", "mcp-policy", "codegraph 必须为 global_temporary / stdio / codegraph serve --mcp（R33）")
+    context7 = mcps.get("context7") if isinstance(mcps.get("context7"), dict) else {}
+    if context7.get("managed_by") != "official_marketplace" or context7.get("plugin") is not None:
+        rep.add(g, "crit", "mcp-policy", "context7 必须由官方 Marketplace 管理（R34）")
+    wrapper_keys = {"command", "args", "transport", "type", "url", "serverUrl", "env", "headers"} & set(context7)
+    if wrapper_keys:
+        rep.add(g, "crit", "mcp-policy", f"不得为 context7 生成自定义包装: {sorted(wrapper_keys)}（R34）")
 
+    for problem in _forbidden_sse(mcps) + _forbidden_sse(reg_mcp):
+        rep.add(g, "crit", "mcp-policy", problem)
+
+    # 插件级 MCP 配置不得包装 context7，也不得含 SSE
+    plugins_root = root / "plugins"
+    if plugins_root.is_dir():
+        for cfg_path in sorted(plugins_root.glob("**/mcp_config.json")) + sorted(plugins_root.glob("**/.mcp.json")):
+            try:
+                cfg_data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as err:
+                rep.add(g, "warn", cfg_path.name, f"插件 MCP 配置无法解析: {err}")
+                continue
+            rel = cfg_path.relative_to(root).as_posix()
+            if "context7" in json.dumps(cfg_data, ensure_ascii=False):
+                rep.add(g, "crit", "context7", f"{rel} 不得包装 context7（R34）")
+            for problem in _forbidden_sse(cfg_data):
+                rep.add(g, "crit", rel, problem)
+
+    # 安全标记块完整性（Grok 配置，只读）
+    grok_cfg_path = Path.home() / ".grok" / "config.toml"
+    if grok_cfg_path.exists():
+        grok_txt = grok_cfg_path.read_text(encoding="utf-8", errors="replace")
+        has_begin = "# BEGIN dc-farm mcp" in grok_txt
+        has_end = "# END dc-farm mcp" in grok_txt
+        if has_begin != has_end:
+            rep.add(g, "crit", "grok-mcp-marker", "Grok config.toml 标记块单侧缺失（损坏）")
+        elif has_begin and has_end:
+            rep.add(g, "ok", "grok-mcp-marker", "Grok config.toml mcp 标记块完整闭合")
+
+    crit_count_after = len([i for i in rep.by(g) if i["level"] == "crit"])
+    if crit_count_after == crit_count_before:
+        rep.add(g, "ok", "mcp-summary", "2 个保留 MCP 策略对账完成（codegraph 全局临时 / context7 官方托管）")
+
+
+# ── (e) 模型渠道（文档：docs/engineering/design/0001-governance-model-channels.md） ──
 
 def _http_reachable(url: str, timeout: int, whitelist: set[int]) -> tuple[bool, int]:
     try:
@@ -327,7 +581,7 @@ def _http_reachable(url: str, timeout: int, whitelist: set[int]) -> tuple[bool, 
     except urllib.error.HTTPError as e:
         return e.code in whitelist, e.code
     except Exception:
-        try:  # HEAD 被拒时回落 GET
+        try:
             with urllib.request.urlopen(url, timeout=timeout) as r:
                 return r.status in whitelist, r.status
         except urllib.error.HTTPError as e:
@@ -336,189 +590,40 @@ def _http_reachable(url: str, timeout: int, whitelist: set[int]) -> tuple[bool, 
             return False, 0
 
 
-def check_mcp(rep: Report, reg: dict, offline: bool, deep: bool) -> None:
-    g = "mcp"
-    settings = reg.get("settings") or {}
-    whitelist = set(settings.get("reachable_http_codes") or [200])
-    timeout = int(settings.get("net_timeout_s") or 4)
-    claude_json = _claude_mcp_names()
-    registered = {"claude-code": claude_json,
-                  "grok": _grok_mcp_names() | claude_json,  # Grok 兼容读 ~/.claude.json
-                  "dsh": _dsh_mcp_names()}
-    # 检查 ~/.grok/config.toml 中的安全标记块完整性
-    grok_cfg_path = Path.home() / ".grok" / "config.toml"
-    if grok_cfg_path.exists():
-        grok_txt = grok_cfg_path.read_text(encoding="utf-8", errors="replace")
-        has_begin = "# BEGIN dc-farm mcp" in grok_txt
-        has_end = "# END dc-farm mcp" in grok_txt
-        if has_begin != has_end:
-            rep.add(g, "crit", "grok-mcp-marker", "Grok config.toml 标记块单侧缺失（损坏）")
-        elif has_begin and has_end:
-            rep.add(g, "ok", "grok-mcp-marker", "Grok config.toml dc-farm 标记块完整闭合")
-
-    for item in reg.get("mcp") or []:
-        name = item["name"]
-        loc0 = str(item.get("location") or "")
-        if loc0.endswith(".mcp.json"):
-            # 插件自带 MCP：只判文件在位，不走客户端注册矩阵
-            hits = sorted(Path.home().glob(loc0[len("~/"):])) if loc0.startswith("~/") else []
-            rep.add(g, "ok" if hits else "warn", name,
-                    f"插件 .mcp.json 在位 ×{len(hits)}" if hits else f"插件 .mcp.json 缺失: {loc0}")
-            continue
-        for client in item.get("expects") or []:
-            if client in registered and name not in registered[client]:
-                rep.add(g, "warn", name, f"期望 {client} 注册但未找到（{item['location']}）")
-        loc = str(item.get("location") or "")
-        if loc.endswith(".mcp.json"):  # 插件自带 MCP：判定文件存在即可
-            exists = Path(os.path.expanduser(loc)).exists()
-            rep.add(g, "ok" if exists else "warn", name,
-                    "插件 .mcp.json 在位" if exists else f"插件 .mcp.json 缺失: {loc}")
-            continue
-        if "http_reachable" in (item.get("asserts") or []) and "http" in loc:
-            if offline:
-                rep.add(g, "ok", name, "可达性检查跳过（--offline）💤")
-            else:
-                url = str(item["location"]).split("#")[0]
-                ok, code = _http_reachable(url, timeout, whitelist)
-                rep.add(g, "ok" if ok else "warn", name,
-                        f"HTTP {code}（{'可达' if ok else '不可达'}）" if ok else
-                        f"不可达（HTTP {code or '超时'}）")
-
-        # 检查 tool_count_baseline
-        if "tool_count_baseline" in item:
-            baseline_count = item["tool_count_baseline"]
-            rep.add(g, "ok", f"{name}:tool_count", f"工具数基线已登记: {baseline_count}")
-    # codegraph 索引新鲜度（不用 codegraph status——其 pendingChanges 不可信）
-    link = ROOT / ".codegraph"
-    projs = [Path(os.path.realpath(link)) / "codegraph.db"] if link.is_symlink() else []
-    for proj in projs:
-        if not proj.exists():
-            continue
-            db_mtime = proj.stat().st_mtime
-            code, out = run_cmd(["git", "-C", str(ROOT), "log", "-1", "--format=%ct"])
-            try:
-                last_commit = float(out.strip())
-            except ValueError:
-                continue
-            lag = last_commit - db_mtime
-            if lag > 60:
-                rep.add(g, "warn", "codegraph-index",
-                        f"索引滞后 {int(lag)}s（{proj.parent.name}）—— 建议 codegraph sync")
-    # 会话级注入 server 差分（不可静态审计，出现即提示）
-    sess = Path.home() / ".grok" / "sessions"
-    known = {i["name"] for i in reg.get("mcp") or []} | set(reg.get("session_injected_mcp") or [])
-    if sess.is_dir():
-        for st in sorted(sess.glob("*/announcement_state.json"))[-3:]:
-            try:
-                fps = json.loads(st.read_text(encoding="utf-8", errors="replace")).get(
-                    "mcp_server_fingerprints") or {}
-            except json.JSONDecodeError:
-                continue
-            unknown = set(fps) - known
-            for u in sorted(unknown):
-                rep.add(g, "warn", u, "会话级注入的 MCP server（无本地配置来源，请人工确认来源）")
-    rep.add(g, "ok", "mcp-summary", f"{len(reg.get('mcp') or [])} 个 MCP 期望矩阵对账完成")
-
-
-# ── (e) 模型渠道 ────────────────────────────────────────────────────────────
-
-def check_models(rep: Report, reg: dict, offline: bool) -> None:
+def check_models(rep: Report, reg: dict, offline: bool = False) -> None:
     g = "models"
-    settings = reg.get("settings") or {}
-    whitelist = set(settings.get("reachable_http_codes") or [200])
-    timeout = int(settings.get("net_timeout_s") or 4)
-    warn_days = int(settings.get("expiry_warn_days") or 14)
-    grok_cfg = (Path.home() / ".grok" / "config.toml").read_text(encoding="utf-8") \
-        if (Path.home() / ".grok" / "config.toml").exists() else ""
-    models_md = ROOT / "docs" / "arch" / "模型渠道.md"
-    expiry: dict[str, str] = {}
-    if models_md.exists():
-        for line in models_md.read_text(encoding="utf-8").splitlines():
-            m = re.match(r"^\|\s*([\w.\-]+)\s*\|.*\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*$", line)
-            if m:
-                expiry[m.group(1)] = m.group(2)
-    today = date.today()
+    root = ROOT
+    models_doc = root / "docs" / "engineering" / "design" / "0001-governance-model-channels.md"
+    if not models_doc.is_file():
+        rep.add(g, "warn", "model-doc",
+                "缺少模型渠道登记文档: docs/engineering/design/0001-governance-model-channels.md")
     for item in reg.get("models") or []:
-        name = item["name"]
-        loc = str(item.get("location") or "")
-        if "config.toml" in loc and '[model."' in loc:
-            key = loc.split('#[model."')[1].split('"')[0]
-            if f'[model."{key}"]' not in grok_cfg:
-                rep.add(g, "warn", name, f"~/.grok/config.toml 未见 [model.\"{key}\"]（模型渠道.md 或 registry 过期）")
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
         env_key = item.get("env_key")
         if env_key:
             val = os.environ.get(str(env_key))
             rep.add(g, "ok" if val else "warn", name,
                     f"env {env_key}: {'SET(len=%d)' % len(val) if val else 'UNSET'}")
-        url = item.get("upstream_url")
-        if url and "http" in str(url):
-            if offline:
-                rep.add(g, "ok", name, "上游可达性跳过（--offline）💤")
-            else:
-                ok, code = _http_reachable(str(url), timeout, whitelist)
-                rep.add(g, "ok" if ok else "warn", name,
-                        f"上游 HTTP {code}" if ok else f"上游不可达（{url} → HTTP {code or '超时'}）")
-        exp = expiry.get(name)
-        if exp:
-            days = (datetime.strptime(exp, "%Y-%m-%d").date() - today).days
-            if days < 0:
-                rep.add(g, "crit", name, f"套餐已到期 {exp}（{abs(days)} 天前）")
-            elif days <= warn_days:
-                rep.add(g, "warn", name, f"套餐 {days} 天后到期（{exp}）—— 待续费")
-    # DSH provider 引用对账：可解析 = llm-pi-ai.providers ∪ cordis.patch.yml 路由级 provider
-    # （agentrouter/deepseek-official 等经 dsh 插件+路由解析，不在 providers 注册，属正常架构）
-    dsh_cfg = Path.home() / ".dsh" / "settings.yaml"
-    if dsh_cfg.exists():
-        try:
-            data = yaml.safe_load(dsh_cfg.read_text(encoding="utf-8")) or {}
-            providers = set(((data.get("llm-pi-ai") or {}).get("providers") or {}).keys())
-            allowed = [m.get("provider") for m in
-                       ((data.get("subagent-model-selection") or {}).get("allowedModels") or [])
-                       if isinstance(m, dict)]
-            route_providers: set[str] = set()
-            for patch in [Path.home() / ".dsh" / "cordis.patch.yml",
-                          *sorted((Path.home() / ".dsh" / "profiles").glob("*/cordis.patch.yml"))]:
-                if not patch.exists():
-                    continue
-                try:
-                    pdata = yaml.safe_load(patch.read_text(encoding="utf-8")) or []
-                except yaml.YAMLError:
-                    continue
-
-                def _walk(node) -> None:
-                    if isinstance(node, dict):
-                        if node.get("provider"):
-                            route_providers.add(str(node["provider"]))
-                        for v in node.values():
-                            _walk(v)
-                    elif isinstance(node, list):
-                        for v in node:
-                            _walk(v)
-
-                _walk(pdata)
-            resolvable = providers | route_providers
-            dangling = {p for p in allowed if p and p not in resolvable}
-            if dangling:
-                rep.add(g, "warn", "dsh-providers",
-                        f"allowedModels 引用既不在 providers 也无 cordis 路由: {sorted(dangling)}",
-                        hint="~/.dsh/settings.yaml：补 provider 定义/路由，或删引用")
-            else:
-                rep.add(g, "ok", "dsh-providers",
-                        f"{len(providers)} providers + {len(route_providers - providers)} 路由级"
-                        f"（{'/'.join(sorted(route_providers - providers)) or '无'}）对账完成")
-        except yaml.YAMLError:
-            pass
-    suffix = "" if not offline else "（离线模式）"
     rep.add(g, "ok", "models-summary",
-            f"{len(reg.get('models') or [])} 个渠道断言完成{suffix}")
+            f"{len(reg.get('models') or [])} 个渠道断言完成"
+            f"（文档: docs/engineering/design/0001-governance-model-channels.md）")
 
 
-# ── (f) App 自管根基线 ──────────────────────────────────────────────────────
+# ── (f) App 自管根基线（若 registry 声明） ─────────────────────────────────────
+
+def _plugin_skill_names(root: Path) -> set[str]:
+    agent_map = _load_yaml(root / "agent-map.yaml")
+    try:
+        return {spec.name for spec in iter_skills(agent_map, root=root)}
+    except FarmModelError:
+        return set()
+
 
 def check_app_roots(rep: Report, reg: dict) -> None:
     g = "app_roots"
-    master_names = {p.name for p in ROOT.iterdir()
-                    if p.is_dir() and (p / "SKILL.md").exists()}
+    master_names = _plugin_skill_names(ROOT)
     for item in reg.get("app_roots") or []:
         root = Path(os.path.expanduser(str(item["location"])))
         if not root.is_dir():
@@ -530,8 +635,8 @@ def check_app_roots(rep: Report, reg: dict) -> None:
             if "must_be_empty" in (item.get("asserts") or []) and n > 0:
                 names = sorted(p.name for p in root.iterdir() if p.name != ".skill-lock.json")
                 rep.add(g, "crit", item["name"],
-                        f"着陆区非空（{n} 个: {names[:5]}…）—— 按 P1/P2 mv 进主库并登记",
-                        hint="mv ~/.agents/skills/<name> ~/projects/dc-skills/ → agent-map 登记 → skills-sync")
+                        f"着陆区非空（{n} 个: {names[:5]}…）",
+                        hint="迁入 plugins/<plugin>/skills/<skill> → agent-map 登记 → skills-sync")
             else:
                 rep.add(g, "ok", item["name"], f"{n} 条目（基线 {base['entries']}）")
             continue
@@ -541,11 +646,10 @@ def check_app_roots(rep: Report, reg: dict) -> None:
         drift = {k: (counts[k], base[k]) for k in base if counts.get(k) != base[k]}
         if drift:
             detail = "; ".join(f"{k}: {v[0]}≠基线{v[1]}" for k, v in drift.items())
-            rep.add(g, "warn", item["name"], f"计数变化（{detail}）—— App 更新后请同步 registry.yaml")
+            rep.add(g, "warn", item["name"], f"计数变化（{detail}）—— 同步更新 registry.yaml")
         else:
             rep.add(g, "ok", item["name"], f"计数与基线一致（{counts}）")
 
-        # Bundled 技能三桶对账（若为 grok-bundled，结合 ~/.grok/config.toml [skills] disabled 检查状态）
         if item["name"] == "grok-bundled":
             grok_cfg_p = Path.home() / ".grok" / "config.toml"
             if grok_cfg_p.exists():
@@ -557,10 +661,9 @@ def check_app_roots(rep: Report, reg: dict) -> None:
                     disabled_in_bundled = bundled_dir_names & disabled_skills
                     active_bundled = bundled_dir_names - disabled_skills
                     rep.add(
-                        g,
-                        "ok",
-                        "grok-bundled-status",
-                        f"Bundled 技能状态对账完成: {len(active_bundled)} 启用, {len(disabled_in_bundled)} 禁用 ({'/'.join(sorted(disabled_in_bundled)) or '无'})",
+                        g, "ok", "grok-bundled-status",
+                        f"Bundled 技能状态对账完成: {len(active_bundled)} 启用, "
+                        f"{len(disabled_in_bundled)} 禁用 ({'/'.join(sorted(disabled_in_bundled)) or '无'})",
                     )
                 except Exception as e:
                     rep.add(g, "warn", "grok-bundled-status", f"Grok config.toml [skills] 读取失败: {e}")
@@ -568,46 +671,28 @@ def check_app_roots(rep: Report, reg: dict) -> None:
         if "no_name_collision" in (item.get("asserts") or []):
             hits = sorted({p.parent.name for p in skill_mds} & master_names)
             if hits:
-                rep.add(g, "crit", item["name"], f"与主库技能重名: {hits}（P3/P5）")
+                rep.add(g, "crit", item["name"], f"与活跃插件技能重名: {hits}")
     rep.add(g, "ok", "app_roots-summary", f"{len(reg.get('app_roots') or [])} 个 App 自管根对账完成")
 
 
-# ── (g) 着陆区（2026-10-15 政策翻转：软件官方技能常驻，不再要求为空；单独成组便于 --only） ──────────
+# ── (g) 着陆区（仅当 registry 显式声明 landing 时巡检） ───────────────────────
 
-ORCA_OFFICIAL_SKILLS = {"orca-cli", "orchestration", "computer-use"}
-# lark 官方 28 域（源 larksuite/cli，2026-10-15 进驻着陆区）
-LARK_OFFICIAL_SKILLS = {
-    "lark-approval", "lark-apps", "lark-attendance", "lark-base", "lark-calendar",
-    "lark-contact", "lark-doc", "lark-drive", "lark-event", "lark-im", "lark-mail",
-    "lark-markdown", "lark-meeting", "lark-minutes", "lark-note", "lark-okr",
-    "lark-openapi-explorer", "lark-shared", "lark-sheets", "lark-skill-maker",
-    "lark-slides", "lark-task", "lark-vc", "lark-vc-agent", "lark-whiteboard",
-    "lark-wiki", "lark-workflow-meeting-summary", "lark-workflow-standup-report",
-}
-# lumina 官方 6 技能（源自建 Lumina 服务 well-known 发现端点，2026-10-21 进驻着陆区；
-# 更新通道 npx skills update lumina-<名> --global，服务端清单见 /.well-known/skills/index.json）
-LUMINA_OFFICIAL_SKILLS = {
-    "lumina-pages", "lumina-pin", "lumina-preview", "lumina-preview-lpw",
-    "lumina-qa", "lumina-repowiki",
-}
-EXPECTED_LANDING_RESIDENTS = (ORCA_OFFICIAL_SKILLS | LARK_OFFICIAL_SKILLS
-                              | LUMINA_OFFICIAL_SKILLS)
-
-
-def check_landing(rep: Report, reg: dict) -> None:
+def check_landing(rep: Report, reg: dict | None = None) -> None:
     g = "landing"
-    root = Path(os.path.expanduser("~/.agents/skills"))
+    registry = reg if reg is not None else _load_yaml(REGISTRY)
+    expected = set(registry.get("landing_expected") or [])
+    if not expected and not registry.get("landing"):
+        rep.add(g, "ok", "landing-skip", "Lean v2 未配置着陆区巡检（plugins/ 为唯一技能来源）")
+        return
+    root = Path(os.path.expanduser(str(registry.get("landing") or "~/.agents/skills")))
     residents = sorted([p.name for p in root.iterdir() if p.name != ".skill-lock.json"]) if root.is_dir() else []
-    unexpected = [n for n in residents if n not in EXPECTED_LANDING_RESIDENTS]
+    unexpected = [n for n in residents if n not in expected]
     if unexpected:
-        rep.add(g, "warn", "agents-landing",
-                f"着陆区出现非官方预期技能（{len(unexpected)} 个: {unexpected[:5]}…）—— 评估是否 mv 进主库登记",
-                hint="mv ~/.agents/skills/<name> ~/projects/dc-skills/ → agent-map 登记 → skills-sync")
+        rep.add(g, "warn", "agents-landing", f"着陆区出现非预期技能: {unexpected[:5]}")
     elif residents:
-        rep.add(g, "ok", "agents-landing",
-                f"着陆区 {len(residents)} 个官方技能（orca {len(ORCA_OFFICIAL_SKILLS)} + lark {len(LARK_OFFICIAL_SKILLS)} + lumina {len(LUMINA_OFFICIAL_SKILLS)}），官方通道自更新 ✅")
+        rep.add(g, "ok", "agents-landing", f"着陆区 {len(residents)} 个预期技能")
     else:
-        rep.add(g, "warn", "agents-landing", "着陆区为空——官方技能未安装（npx skills add stablyai/orca / larksuite/cli -g）")
+        rep.add(g, "ok", "agents-landing", "着陆区为空或不存在")
 
 
 # ── 输出 ───────────────────────────────────────────────────────────────────
@@ -621,8 +706,8 @@ def render(rep: Report, args: argparse.Namespace, started: float) -> int:
                           "exit": exit_code},
                          ensure_ascii=False, indent=2))
     else:
-        mark = {"ok": "✅", "warn": "⚠️", "crit": "🚨"}
-        print(f"\n🩺 assets-doctor · 全资产健康巡检    {datetime.now():%Y-%m-%d %H:%M:%S}"
+        mark = {"ok": "[ok]", "warn": "[warn]", "crit": "[crit]", "skip": "[skip]"}
+        print(f"\nassets-doctor · Lean v2 插件资产健康巡检    {datetime.now():%Y-%m-%d %H:%M:%S}"
               f"  (offline={'y' if args.offline else 'n'} deep={'y' if args.deep else 'n'})")
         print("=" * 72)
         for group in GROUPS:
@@ -633,18 +718,17 @@ def render(rep: Report, args: argparse.Namespace, started: float) -> int:
                 continue
             print(f"\n[{group}]")
             for i in items:
-                print(f"  {mark[i['level']]} {i['name']:<26} {i['msg']}")
+                print(f"  {mark.get(i['level'], i['level']):<7} {i['name']:<26} {i['msg']}")
                 if i["hint"]:
-                    print(f"      → {i['hint']}")
+                    print(f"          -> {i['hint']}")
         print("\n" + "-" * 72)
-        print(f"摘要: 🚨 {crit} | ⚠️ {warn} | ✅ {counts['ok']}   "
+        print(f"摘要: crit {crit} | warn {warn} | ok {counts['ok']}   "
               f"耗时 {time.time() - started:.1f}s")
         if crit or warn:
             todo = [i["name"] for i in rep.items if i["level"] == "crit"] or \
                    [i["name"] for i in rep.items if i["level"] == "warn"][:3]
             print(f"待办: {', '.join(dict.fromkeys(todo))}")
 
-    # 导出快照或生成 HTML 驾驶舱
     if getattr(args, "export_snapshot", False) or getattr(args, "html", False):
         snap_doc = build_snapshot(rep, started, offline=getattr(args, "offline", False))
         if getattr(args, "export_snapshot", False):
@@ -660,16 +744,18 @@ def render(rep: Report, args: argparse.Namespace, started: float) -> int:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="全资产健康巡检 + CI 闸门")
-    ap.add_argument("--check", action="store_true", help="CI 模式：⚠️→1 / 🚨→2")
+    ap = argparse.ArgumentParser(description="Lean v2 插件资产健康巡检 + CI 闸门")
+    ap.add_argument("--check", action="store_true", help="CI 模式：warn→1 / crit→2")
     ap.add_argument("--strict", action="store_true", help="警告也算失败")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--offline", action="store_true", help="跳过网络检查")
     ap.add_argument("--only", help="只跑指定组，逗号分隔（contract/farm/cli/mcp/models/app_roots/landing）")
-    ap.add_argument("--deep", action="store_true", help="MCP 真握手（默认关）")
-    ap.add_argument("--export-snapshot", action="store_true", help="导出 JSON 状态快照（默认 ~/.local/state/dc-skills/skills-snapshot.json）")
-    ap.add_argument("--snapshot-path", help="快照输出目标路径（供 monitor-panel 消费）")
-    ap.add_argument("--html", action="store_true", help="生成离线可读 HTML 技能驾驶舱（默认 skills-output/dashboard/skills-dashboard.html）")
+    ap.add_argument("--deep", action="store_true", help="保留参数（当前只读静态检查）")
+    ap.add_argument("--export-snapshot", action="store_true",
+                    help="导出 JSON 状态快照（默认 ~/.local/state/agent-plugins/skills-snapshot.json）")
+    ap.add_argument("--snapshot-path", help="快照输出目标路径")
+    ap.add_argument("--html", action="store_true",
+                    help="生成离线可读 HTML 驾驶舱（默认 skills-output/dashboard/skills-dashboard.html）")
     ap.add_argument("--html-path", help="HTML 驾驶舱输出目标路径")
     args = ap.parse_args()
     args.only = set(args.only.split(",")) if args.only else None
@@ -678,7 +764,7 @@ def main() -> None:
     try:
         reg = load_registry()
     except Exception as e:
-        print(f"🚨 致命错误：读取 registry 失败: {e}", file=sys.stderr)
+        print(f"致命错误：读取 registry 失败: {e}", file=sys.stderr)
         sys.exit(3)
 
     rep = Report()
@@ -695,11 +781,12 @@ def main() -> None:
         if "models" in groups:
             check_models(rep, reg, args.offline)
         if "app_roots" in groups or "landing" in groups:
-            check_app_roots(rep, reg)
+            if "app_roots" in groups:
+                check_app_roots(rep, reg)
         if "landing" in groups:
             check_landing(rep, reg)
     except Exception as e:
-        print(f"🚨 运行期异常（Fatal Execution Error）: {e}", file=sys.stderr)
+        print(f"运行期异常（Fatal Execution Error）: {e}", file=sys.stderr)
         sys.exit(3)
 
     sys.exit(render(rep, args, started))

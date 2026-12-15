@@ -1,221 +1,60 @@
-# Claude Code Skills 统一环境管理
+# agent-plugins
 
-本文档说明本目录下 Python Skill 的统一环境管理方式。
+本仓库是 `agent-plugins` 的 Lean v2 形态：以 `plugins/<plugin>/skills/<skill>/SKILL.md` 为唯一活跃技能布局，`agent-map.yaml` 是插件归属、版本、可见性与发布元数据的唯一事实源。双端 Manifest、根 Marketplace 与 `.agents/plugins.json` 由 `scripts/plugin-catalog.py` 生成，禁止手工编辑。
 
-> **跨设备搭建手册**：新设备（Linux/WSL 或 Windows）从零配置环境，见 [docs/runbook/跨设备搭建.md](docs/runbook/跨设备搭建.md)。
+工程规范见 [docs/engineering/spec/0001-plugin-cross-platform-standard.md](docs/engineering/spec/0001-plugin-cross-platform-standard.md)，完整文档地图见 [docs/README.md](docs/README.md)。
 
-> **注意**：本文件为辅助说明文档，不影响 Claude Code/OpenCode 的 Skill 系统。各子目录中的 `SKILL.md`（需含 YAML frontmatter）才是 Skill 的规范定义文件。
+## 插件与技能
 
-## 目录结构
+当前精确包含 **4 个插件、5 个活跃技能、4 个图表辅助目录**：
 
-```
-~/projects/dc-skills/
-├── README.md              # 本说明文档
-├── AGENTS.md              # 执行约束与三条铁律（唯一实体，无软链）
-├── docs/                  # 文档归类：specs（规范）/ arch（登记）/ runbook（手册）/ research（档案，历史快照）
-│   ├── INDEX.md           # ⭐ 全局文档索引（唯一文档地图）
-├── pyproject.toml / uv.lock / .venv/   # 统一依赖与虚拟环境（轻量 skill 共享）
-│
-├── diagram/               # 图表聚合入口。flow 在 references/flow.md，没有 diagram-flow 目录
-│   ├── SKILL.md           # 路由表 + 通用规范
-│   └── references/        # 各类型规程分册（er/ers/module/usecase/sequence/flow/draft）
-│
-├── diagram-er/            # ⚠️ 非独立技能：聚合技能的脚本目录（单表 ER 图）
-│   ├── .venv -> ../.venv  # 符号链接到统一环境
-│   └── scripts/           # -m scripts.cli 入口 + renderer/parser/models
-├── diagram-ers/           # 多实体 ER 图脚本目录（ECharts/Playwright 或 Pillow）
-├── diagram-module/        # 功能模块树形图脚本目录
-├── diagram-sequence/      # UML 时序图脚本目录（mmdc 渲染）
-├── diagram-usecase/       # UML 用例图脚本目录
-├── diagram-draft/         # ASCII 架构草稿（graph-easy render.sh，无 Python）
-│
-├── design-ui/             # 前端页面设计（原 artifact-design）
-├── design-diagram/        # Artifact 内联 SVG 图表（原 artifact-diagramming）
-├── design-dataviz/        # 数据可视化设计系统（原 dataviz）
-│
-├── db-skill/              # MySQL/PostgreSQL 工具
-├── word-extractor/        # .docx 提取
-├── unified-search/        # 10 源聚合搜索（含 keenable 源，原 keenable-cli 已并入）
-├── drawio-xml/            # .drawio 图表（MCP 协同，npx 按需拉取）
-├── kimi-webbridge/        # 真实浏览器控制（daemon）
-├── vision-workflow/       # 视觉任务编排（Vision MCP）
-├── thesis-writing/  thesis-ref-check/  md-to-thesis-latex/   # 论文写作族
-├── paper-metrics/         # 论文写作特征指标层（纯 stdlib 确定性测量；Mode B 上游）
-│
-├── paper-reader/          # ⚠️ 例外：持有独立重型 venvs
-│   └── venvs/             # marker ~5.1GB / mineru ~613MB（GPU 模型权重，不共享）
-├── debugging/ git-master/ programming/ remove-ai-slops/  # omo vendor 4 技能（oh-my-openagent 4.17.1；git-master 已扩为 git/GitHub 全流程）
-├── dsh-ui-optimization/  dsh-plugin-troubleshooting/     # DSH 插件技能（plugin-specialist 预设）
-├── agent-infra/           # Agent 基础设施族群入口（统揽网关运维与各 Agent 额度对账）
-├── unified-gateway/ agent-balances/  # Agent-Infra 成员技能（网关运维与额度用量）
-├── proxy-ops/ cloudreve-storage/     # 运维与云存储单体技能
-└── wsl-windows-bridge/    # WSL→Windows 桥接（系统 Python，不纳入统一 .venv）
-```
+| 插件目录 | 可见性 | 活跃技能 | 技能数 | 说明 |
+| --- | --- | --- | ---: | --- |
+| `plugins/diagram-drawing/` | `public` | `diagram` | 1 | ER、模块、时序、用例四类图表 |
+| `plugins/dsh-plugin-dev/` | `private` | `dsh-plugin-troubleshooting`、`dsh-ui-optimization` | 2 | DSH 插件开发、排查与界面优化 |
+| `plugins/agent-infra/` | `private` | `agent-infra` | 1 | Agent 基础设施管理 |
+| `plugins/task-hub/` | `private` | `task-hub` | 1 | 个人任务中心与跨会话任务管理 |
 
-## 技能农场：全机唯一物理目录 + 各 Agent 软链接
+`diagram` 的 4 个辅助目录位于 `plugins/diagram-drawing/skills/diagram/scripts/`：
 
-主库是全机唯一物理技能目录（git 仓库，远端为 GitHub）。每个 Agent 只通过自己技能目录里的软链接看到启用技能；未登记的技能对任何 Agent 不可见。唯一事实源为根目录 `agent-map.yaml`，由 [`scripts/skills-sync`](scripts/skills-sync) 物化：
+- `diagram-er/`
+- `diagram-module/`
+- `diagram-sequence/`
+- `diagram-usecase/`
 
-| Agent | 农场目录 | 默认技能 |
-|-------|---------|---------|
-| Claude Code | `~/.claude/skills` | base |
-| Grok | `~/.grok/skills` | base |
-| dsh | `~/.dsh/skills` | base |
-| zcode | `~/.zcode/skills` | base |
-| Codex | `~/.codex/skills` | base |
+4 个辅助目录不是独立技能，不得包含 `SKILL.md`。插件内禁止 `agents/` 目录与 `agents/*.md`（R09）；根治理目录（`docs/`、`scripts/`、`tests/`、`archive/`、`skills-output/` 与 `agent-map.yaml`、`registry.yaml`、`AGENTS.md`）不进入插件或公开导出树（R07）。
+
+## 环境与运行
+
+统一使用 `uv`：
 
 ```bash
-cd ~/projects/dc-skills
-uv run python scripts/skills-sync          # 物化全部农场（含 dsh 的 thesis-agent / plugin-specialist 预设）
-uv run python scripts/skills-sync --check  # 只检查漂移，不修改
+cd ~/projects/agent-plugins
+uv sync                                          # 按 pyproject.toml + uv.lock 建立根 .venv
+uv run python scripts/<script>.py ...            # 根治理脚本
+uv run --project plugins/diagram-drawing python ...   # 含 Python 的插件
 ```
 
-- 安装器着陆区 `~/.agents/skills/`：软件官方技能常驻该区走官方更新，不收编主库——Orca 系（orca-cli/orchestration/computer-use，源 `stablyai/orca`）与 lark 官方 28 域（`lark-*`，源 `larksuite/cli`），由 `npx skills update <名> --global` 维护；其他来源新技能出现时 `mv` 进主库 → 在 `agent-map.yaml` 登记 → 跑 skills-sync。
-- 各 App 自带技能不收编主库：`~/.grok/bundled/skills/`、`~/.codex/skills/.system/` 与各插件市场缓存由 App 自行管理更新；同名用户技能会覆盖 App 本体，收编等于制造随 App 更新而过期的分叉。
-- 全机技能台账与自注册监控：`uv run python scripts/skillctl inventory`（主库 vs App 自管根、重名与着陆区漂移）。
+根依赖与开发依赖由 `pyproject.toml` 管理；含 Python 的插件提供自己的 `pyproject.toml`，通过 `uv run --project <plugin-root>` 运行。外部 CLI 与 MCP 冻结清单见 `registry.yaml` 与 `agent-map.yaml`。
 
-> 完整管理架构（各 Agent 自注册机制、dsh 发现优先级、管理规约 P1–P8、风险台账）见 **[docs/specs/技能管理.md](docs/specs/技能管理.md)**；文档地图见 [docs/INDEX.md](docs/INDEX.md)。
+## 提交门禁（pre-commit）
 
-## 三类环境策略
-
-| 类别 | 环境 | 适合的 Skill | 说明 |
-|------|------|-------------|------|
-| **A. 统一共享** | `.venv/` 符号链接 | diagram 聚合的脚本目录（diagram-er/ers/module/sequence/usecase）、db-skill、word-extractor、unified-search、thesis-writing、paper-metrics | 依赖轻量（Pillow/sqlglot/psycopg2/requests/pytest 等），共享一份 venv |
-| **B. 独立重型** | skill 内 `venvs/` | paper-reader | 含 GPU 模型权重（5GB+），不可合并，`.gitignore` 已忽略 |
-| **C. 无统一 venv** | 系统/Windows Python 或二进制 | diagram-draft/flow、design-ui/diagram/dataviz（纯文档）、drawio-xml（npx）、kimi-webbridge、md-to-thesis-latex、thesis-ref-check、agent-infra、unified-gateway、proxy-ops、wsl-windows-bridge | 无统一 venv（系统/Windows Python 或自带运行时） |
-
-## 统一执行约定（所有 Python skill 必须遵守）
-
-**所有 Python 脚本必须先 `cd ~/projects/dc-skills` 再用 `uv run` 执行**，绝不依赖用户当前项目的 `pyproject.toml`。
-
-### 标准格式
+首次克隆后启用仓库钩子，每次提交依次运行 5 个检查：
 
 ```bash
-cd ~/projects/dc-skills && uv run python <skill-name>/scripts/<script>.py ...
+git config core.hooksPath githooks
 ```
 
-### 为什么是 `cd` 而非 `--directory`
+1. `uv run python scripts/plugin-catalog.py --check`：双端 Manifest、Marketplace 与 `.agents/plugins.json` 零漂移
+2. `uv run python scripts/validate.py plugins`：插件布局与跨端契约校验（R01–R18、R55）
+3. `uv run python scripts/skills-sync --check`：`agent-map.yaml` 与插件技能布局零漂移
+4. `uv run python scripts/mcp-apply.py --check`：仅 `codegraph` 全局临时声明，无 SSE 与 `context7` 自定义包装
+5. `uv run python -m pytest`：全量测试通过
 
-`uv run --directory` 只影响 `pyproject.toml` 的查找位置，但**脚本相对路径仍基于当前工作目录解析**。先 `cd` 再执行可同时保证：pyproject.toml 正确 + 相对路径正确。
+完整验收命令见 [docs/engineering/spec/0001-plugin-cross-platform-standard.md](docs/engineering/spec/0001-plugin-cross-platform-standard.md) §9.2。
 
-### 例外：diagram 聚合技能的 `scripts.cli` 模块
+## 文档
 
-diagram 聚合技能（er/ers/module/sequence/usecase 五类）使用 Python 包形式（`-m scripts.cli`），
-脚本保留在原 `diagram-*` 目录，需进入对应子目录执行：
-
-```bash
-cd ~/projects/dc-skills/diagram-er && uv run python -m scripts.cli ...
-```
-
-这是因为 `-m scripts.cli` 要求 `scripts/` 在 cwd 下；脚本内 `sys.path` 引用顶层 [`scripts/common.py`](scripts/common.py)
-（`plan_output`，实现 docs/specs/输出规范.md C-1）。其 `.venv` 符号链接确保 uv 仍解析到统一环境。
-类型路由与使用规范见 `diagram/SKILL.md`。
-
-## 环境管理命令
-
-### 添加新依赖
-
-```bash
-cd ~/projects/dc-skills
-uv add <package-name>
-```
-
-### 同步环境（新机器/重装后）
-
-```bash
-cd ~/projects/dc-skills
-uv sync
-```
-
-### 验证环境
-
-```bash
-cd ~/projects/dc-skills
-uv run python -c "import PIL, sqlglot, psycopg2, pymysql; print('OK')"
-```
-
-### 重建符号链接（新机器/重装后必做）
-
-```bash
-cd ~/projects/dc-skills
-for skill in diagram-er diagram-ers diagram-module diagram-sequence diagram-usecase db-skill; do
-  ln -sf ../.venv "$skill/.venv"
-done
-# 注：diagram-er 等为 diagram 聚合技能的脚本目录（非独立技能）
-```
-
-### paper-reader 重型 venv 重建
-
-```bash
-bash ~/projects/dc-skills/paper-reader/scripts/bootstrap.sh
-```
-
-## 工作目录依赖（重要）
-
-`uv run` 通过当前工作目录查找 `pyproject.toml` 来定位虚拟环境。以下场景需注意：
-
-1. **在 skills 目录内运行（推荐）**
-   ```bash
-   cd ~/projects/dc-skills
-   uv run python db-skill/scripts/pg_tool.py ...
-   ```
-   正常找到虚拟环境。
-
-2. **在临时/外部目录运行（错误）**
-   ```bash
-   cd /tmp
-   uv run python ~/projects/dc-skills/db-skill/scripts/pg_tool.py ...
-   ```
-   `uv` 在 `/tmp` 找不到 `pyproject.toml`，会使用系统默认 Python，导致依赖缺失（如 `psycopg2` 找不到）。
-
-3. **子进程调用时应使用 `sys.executable`**
-   当脚本需要作为子进程在其他目录运行时，应使用当前 Python 解释器的绝对路径，而非 `uv run`：
-   ```python
-   import sys
-   subprocess.run([sys.executable, "db-skill/scripts/pg_tool.py", ...])
-   ```
-
-4. **db-skill 配置发现也依赖 cwd**
-   `mysql_tool.py` 和 `pg_tool.py` 会从当前工作目录向上查找 `.db-skill/mysql.json` 或 `.db-skill/pg.json`。在项目根目录下运行才能正确发现配置，或使用 `--config` 显式指定。
-
-## 当前依赖
-
-| 包名 | 用途 |
-|------|------|
-| `Pillow` | 图片生成与处理（diagram 聚合：er/ers/module/usecase 脚本） |
-| `sqlglot` | SQL 解析（diagram 聚合：er 脚本） |
-| `python-docx` | .docx 提取（word-extractor） |
-| `psycopg2-binary` | PostgreSQL（db-skill） |
-| `pymysql` | MySQL（db-skill） |
-| `cryptography` | 加密（db-skill） |
-| `requests` | HTTP 请求（kimi-web-search 已删，unified-search 等） |
-| `beautifulsoup4` | HTML 解析 |
-| `openai` | OpenAI 兼容 API |
-| `httpx` | 异步 HTTP |
-| `pyyaml` | YAML 解析 |
-| `feedparser` | RSS/Atom 解析 |
-
-Node 工具（非 Python 依赖，完整登记表见 docs/arch/环境依赖.md）：
-- `@mermaid-js/mermaid-cli`（mmdc）：用于 diagram 聚合的 sequence 类渲染 Mermaid 到 PNG（推荐用 `npx` 调用，避免全局安装）。
-- `lark-cli`：lark 官方 28 域技能（驻着陆区）与 `lark-cli skills read` 的硬依赖（Node 全局安装）。
-- `keenable`：unified-search 硬依赖（安装/认证/MCP 配置见 unified-search/references/keenable-setup.md）。
-
-## WSL ↔ Windows 桥接 Skill
-
-以下 skill 需要 Windows 侧执行，不适用于纯 Linux 环境：
-
-| Skill | Windows 依赖 | 机制 |
-|------|------------|------|
-| `paper-reader` | `E:\venvs\marker`、`E:\venvs\mineru` | `paper_reader.py` 自动检测 WSL，通过 `cmd.exe` 桥接 GPU 到 Windows 原生 Python |
-| `wsl-windows-bridge` | `cmd.exe`、`powershell.exe`、`reg.exe` 等 | 三层桥接：cmd.exe(~55ms) / Direct EXE(~10ms) / PowerShell(~600ms) + GPU 资源治理（GpuLimits + GpuGovernor） |
-
-## 新增含 Python 的 Skill 时的 checklist
-
-1. 在该 Skill 目录下创建符号链接：
-   ```bash
-   ln -sf ~/projects/dc-skills/.venv ~/projects/dc-skills/<new-skill>/.venv
-   ```
-2. 如果新 Skill 需要新的 Python 包，在 `~/projects/dc-skills/pyproject.toml` 中添加依赖，然后执行 `uv lock` 或 `uv sync`。
-3. 如果新 Skill 依赖 GPU/重型模型（如 paper-reader），保持独立 `venvs/`，并在 `.gitignore` 中添加忽略条目。
-4. SKILL.md **必须**以 YAML frontmatter 开头（`---` 包裹的 `name` + `description`），否则 OpenCode 无法识别。
-5. 更新本 README 的依赖列表和环境分类表。
+- 文档中心与 13 篇受控工程文档索引：[docs/README.md](docs/README.md)
+- 工程文档维护公约：[docs/engineering/MAINTENANCE.md](docs/engineering/MAINTENANCE.md)
+- 跨设备搭建手册：[docs/engineering/runbook/0001-ops-cross-device-setup.md](docs/engineering/runbook/0001-ops-cross-device-setup.md)

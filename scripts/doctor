@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""doctor — 声明式 CLI 健康检查（只读，R37/R39/R57）。
+
+读取 `registry.yaml` 中冻结的 10 个 CLI，执行只读的 `--version` / 可用性探测，
+报告缺失或异常项。绝不自动安装、升级或修改任何全局环境/配置文件。
+
+用法：
+  uv run python scripts/doctor --check
+  uv run python scripts/doctor --check --format json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+try:
+    import yaml
+except ImportError:  # pragma: no cover
+    sys.exit("需要 pyyaml（uv run）")
+
+ROOT = Path(__file__).resolve().parent.parent
+REGISTRY = ROOT / "registry.yaml"
+
+EXPECTED_CLIS = (
+    "uv",
+    "node",
+    "git",
+    "gh",
+    "mmdc",
+    "graph-easy",
+    "codegraph",
+    "grok",
+    "codex",
+    "claude",
+)
+EXPECTED_MCPS = {"codegraph", "context7"}
+RETIRED_CLIS = {
+    "keenable",
+    "lark-cli",
+    "dsh",
+    "orca-ide",
+    "zcode",
+    "xelatex",
+    "officecli",
+    "mysql",
+}
+# graph-easy --version 退出码非零属该工具正常行为
+OK_NONZERO = {"graph-easy"}
+PROBE_TIMEOUT = 6
+
+
+def validate_registry(registry: dict[str, Any]) -> list[str]:
+    """校验 registry.yaml 的 CLI/MCP 声明是否符合冻结数量约束。"""
+    issues: list[str] = []
+    cli_entries = registry.get("cli") or []
+    if not isinstance(cli_entries, list):
+        return ["registry.yaml 的 cli 必须为列表"]
+    names = [str(entry.get("name")) for entry in cli_entries if isinstance(entry, dict)]
+    if len(cli_entries) != len(EXPECTED_CLIS):
+        issues.append(f"CLI 数量必须精确为 {len(EXPECTED_CLIS)}，实际 {len(cli_entries)}（R37）")
+    if len(names) != len(set(names)):
+        issues.append("registry.yaml 存在重复 CLI 名称")
+    missing = sorted(set(EXPECTED_CLIS) - set(names))
+    extra = sorted(set(names) - set(EXPECTED_CLIS))
+    if missing:
+        issues.append(f"registry.yaml 缺少保留 CLI: {missing}（R37）")
+    if extra:
+        retired = sorted(set(extra) & RETIRED_CLIS)
+        detail = f"，含退役 CLI: {retired}" if retired else ""
+        issues.append(f"registry.yaml 含未保留 CLI: {extra}{detail}（R37/R38）")
+
+    mcp_entries = registry.get("mcp") or []
+    if isinstance(mcp_entries, list):
+        mcp_names = [str(entry.get("name")) for entry in mcp_entries if isinstance(entry, dict)]
+        mcp_extra = sorted(set(mcp_names) - EXPECTED_MCPS)
+        if mcp_extra:
+            issues.append(f"registry.yaml 含未保留 MCP: {mcp_extra}（R32）")
+    return issues
+
+
+def _run(args: list[str]) -> tuple[int, str, str]:
+    try:
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=PROBE_TIMEOUT,
+            stdin=subprocess.DEVNULL,
+            cwd=str(ROOT),
+            shell=False,
+        )
+        return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+    except subprocess.TimeoutExpired:
+        return 124, "", "probe timeout"
+    except OSError as err:
+        return 127, "", str(err)
+
+
+def probe_cli(item: dict[str, Any]) -> dict[str, Any]:
+    """对单个 CLI 执行只读可用性与版本探测。"""
+    name = str(item.get("name") or "")
+    bin_name = str(item.get("bin") or name)
+    asserts = list(item.get("asserts") or [])
+    result: dict[str, Any] = {
+        "name": name,
+        "bin": bin_name,
+        "status": "missing",
+        "available": False,
+        "path": None,
+        "version": None,
+        "asserts": asserts,
+        "detail": "",
+    }
+
+    resolved = shutil.which(bin_name)
+    if not resolved:
+        result["detail"] = f"未在 PATH 中找到可执行文件: {bin_name}"
+        return result
+
+    result["available"] = True
+    result["path"] = resolved
+    check_cmd = str(item.get("check_cmd") or f"{bin_name} --version")
+    parts = check_cmd.split()
+    if not parts:
+        parts = [bin_name, "--version"]
+    # 用 shutil.which 解析到的绝对路径替换命令名，避免 PATH 差异
+    args = [resolved, *parts[1:]]
+    code, out, err = _run(args)
+    combined = "\n".join(p for p in (out, err) if p).strip()
+    version_line = next((ln.strip() for ln in combined.splitlines() if ln.strip()), "")
+
+    if code == 0 or (name in OK_NONZERO and bool(combined)):
+        result["status"] = "ok"
+        result["version"] = version_line or None
+    else:
+        result["status"] = "error"
+        result["detail"] = f"版本探测失败（exit {code}）"
+        result["version"] = version_line or None
+
+    if "authenticated" in asserts and item.get("auth_cmd"):
+        auth_parts = str(item["auth_cmd"]).split()
+        auth_args = [resolved, *auth_parts[1:]] if len(auth_parts) > 1 else [resolved, "auth", "status"]
+        auth_code, auth_out, auth_err = _run(auth_args)
+        if auth_code != 0:
+            result["status"] = "error"
+            auth_detail = (auth_err or auth_out or f"exit {auth_code}").splitlines()[0]
+            result["detail"] = (
+                f"{result['detail']}; " if result["detail"] else ""
+            ) + f"认证状态检查失败: {auth_detail[:120]}"
+
+    if "mcp_startable" in asserts and item.get("startup_args"):
+        # 只读确认启动参数已声明且二进制存在；不实际拉起常驻 MCP 进程
+        result["startup_args"] = list(item.get("startup_args") or [])
+        if result["status"] == "ok":
+            result["detail"] = "startup args declared: " + " ".join(str(x) for x in result["startup_args"])
+
+    return result
+
+
+def build_report(registry: dict[str, Any]) -> dict[str, Any]:
+    issues = validate_registry(registry)
+    cli_items = registry.get("cli") or []
+    results = [probe_cli(item) for item in cli_items if isinstance(item, dict)]
+    counts = {
+        "total": len(results),
+        "ok": sum(1 for item in results if item["status"] == "ok"),
+        "missing": sum(1 for item in results if item["status"] == "missing"),
+        "error": sum(1 for item in results if item["status"] == "error"),
+    }
+    ok = not issues and counts["missing"] == 0 and counts["error"] == 0
+    return {
+        "schema_version": 1,
+        "generated_at": datetime.now().astimezone().isoformat(),
+        "registry": str(REGISTRY),
+        "ok": ok,
+        "contract": {"ok": not issues, "issues": issues},
+        "summary": counts,
+        "clis": results,
+    }
+
+
+def render_text(report: dict[str, Any], exit_code: int) -> None:
+    print("doctor — 声明式 CLI 健康检查（只读）")
+    print("=" * 64)
+    if report["contract"]["issues"]:
+        print("[contract]")
+        for issue in report["contract"]["issues"]:
+            print(f"  ! {issue}")
+    mark = {"ok": "[OK]", "missing": "[MISSING]", "error": "[ERROR]"}
+    print("\n[cli]")
+    for item in report["clis"]:
+        version = f"  {item['version']}" if item.get("version") else ""
+        detail = f"  ({item['detail']})" if item.get("detail") else ""
+        print(f"  {mark.get(item['status'], item['status']):<9} {item['name']:<12}{version}{detail}")
+    summary = report["summary"]
+    print("-" * 64)
+    print(
+        f"摘要: total={summary['total']} ok={summary['ok']} "
+        f"missing={summary['missing']} error={summary['error']} exit={exit_code}"
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+    parser = argparse.ArgumentParser(description="声明式 CLI 健康检查（只读）")
+    parser.add_argument("--check", action="store_true", help="检查模式：存在缺失/异常/契约问题返回 1")
+    parser.add_argument("--format", choices=["text", "json"], default="text", help="输出格式")
+    parser.add_argument("--json", action="store_true", help="等价于 --format json")
+    args = parser.parse_args(argv)
+
+    if args.json:
+        args.format = "json"
+
+    try:
+        registry = yaml.safe_load(REGISTRY.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as err:
+        print(f"无法读取 registry.yaml: {err}", file=sys.stderr)
+        return 3
+    if not isinstance(registry, dict):
+        print("registry.yaml 顶层必须为映射", file=sys.stderr)
+        return 3
+
+    report = build_report(registry)
+    exit_code = (0 if report["ok"] else 1) if args.check else 0
+    report["exit"] = exit_code
+
+    if args.format == "json":
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        render_text(report, exit_code)
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,8 @@
+{
+  "description": "Personal task hub and cross-session task management.",
+  "version": "1.0.0",
+  "author": {
+    "name": "x-dc"
+  },
+  "name": "task-hub"
+}

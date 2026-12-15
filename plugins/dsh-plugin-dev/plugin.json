@@ -1,0 +1,8 @@
+{
+  "description": "DSH plugin troubleshooting and UI optimization skills.",
+  "version": "1.0.0",
+  "author": {
+    "name": "x-dc"
+  },
+  "name": "dsh-plugin-dev"
+}

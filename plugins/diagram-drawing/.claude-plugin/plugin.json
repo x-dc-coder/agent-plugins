@@ -1,0 +1,11 @@
+{
+  "name": "diagram-drawing",
+  "version": "1.0.0",
+  "description": "Generate and validate ER, module, sequence, and use case diagrams.",
+  "author": {
+    "name": "x-dc"
+  },
+  "homepage": "https://github.com/example/agent-plugins-public",
+  "repository": "https://github.com/example/agent-plugins-public.git",
+  "hooks": "./hooks/hooks.json"
+}
