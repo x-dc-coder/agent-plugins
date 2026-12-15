@@ -399,10 +399,10 @@ def collect_manifest_issues(
             elif core_skill not in seen_skills:
                 issues.append(("R01", f"缺少核心技能: {core_skill}"))
 
-    if public_plugins != {PUBLIC_PLUGIN}:
+    if not public_plugins:
         issues.append((
             "R47",
-            f"visibility: public 集合必须精确为 {PUBLIC_PLUGIN}，实际为 {sorted(public_plugins)}",
+            "至少需要一个 visibility: public 插件用于公开聚合市场导出",
         ))
     return issues
 

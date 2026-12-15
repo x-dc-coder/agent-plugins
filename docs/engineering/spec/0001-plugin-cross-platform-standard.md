@@ -28,7 +28,7 @@ Lean v2 的**核心基线不变量**为 **4 个核心插件、5 个核心技能�
 | `lifecycle` | 含义 | 允许的 `visibility` |
 |---|---|---|
 | `incubating` | 独立孵化中的单技能或多技能插件 | 仅 `private` |
-| `active` | 正常维护中的插件（缺省值） | `private` 或 `public`（`public` 仅 `diagram-drawing`） |
+| `active` | 正常维护中的插件（缺省值） | `private` 或 `public`（由 `agent-map.yaml` 的 `visibility` 声明） |
 | `retiring` | 停用中、待归档或待合并的插件 | 仅 `private` |
 
 独立孵化插件在 `agent-map.yaml` 中的典型声明：
@@ -495,9 +495,9 @@ uv run python scripts/skill-update-check.py --no-network
 - 1 个技能：`diagram`。
 - 4 个辅助目录：`diagram-er`、`diagram-module`、`diagram-sequence`、`diagram-usecase`。
 
-**规则 R47：公开集合精确。** 公开导出的 `visibility: public` 集合必须且只能为 `diagram-drawing`。`dsh-plugin-dev`、`agent-infra`、`task-hub`、全部动态推导的私有独立/孵化插件及全部 27 个退役技能不得进入公开树。
+**规则 R47：公开集合动态聚合。** `export-public.py` 按 `agent-map.yaml` 中所有 `visibility: public`（且 `lifecycle: active`）的插件动态聚合导出到同一公开市场仓库（当前默认公开插件为 `diagram-drawing`）；全部 `visibility: private` 插件（含 `incubating` / `retiring` 独立插件）及全部 27 个退役技能不得进入公开树。
 
-**规则 R48：公开 Marketplace 过滤。** 公开仓库的 `.claude-plugin/marketplace.json` 只包含 `diagram-drawing`，`source` 保持 `./plugins/diagram-drawing`，`strict` 保持 `true`。不得复制私有根市场清单。
+**规则 R48：公开 Marketplace 过滤。** 公开仓库的 `.claude-plugin/marketplace.json` 仅包含已导出的 `visibility: public` 插件条目，每个条目 `source` 保持 `./plugins/<name>`，`strict` 保持 `true`。不得复制私有根市场清单。
 
 **规则 R49：完整插件导出。** 导出以插件为最小单位，必须包含 `diagram`、四个辅助目录、共享文档、运行库、测试、静态资产、许可证与第三方声明。不得导出断链的技能子集。
 
@@ -557,7 +557,7 @@ uv run pytest
 - [ ] 核心基线精确保留 4 个核心插件、5 个核心技能、4 个图表辅助目录。
 - [ ] 额外插件仅允许声明为 `visibility: private` 的独立/孵化插件，并在 `agent-map.yaml` 中登记；`lifecycle` 仅取 `incubating | active | retiring`（缺省 `active`），`incubating` 与 `retiring` 必须为 `private`。
 - [ ] 每个已登记插件目录存在且至少含 1 个技能；活跃技能名全局唯一并与退役集合零重叠；`metadata.plugin == plugin_id`；插件 ID 与技能名均无 `dc-` 前缀。
-- [ ] `diagram-drawing` 保持为唯一 `visibility: public` 插件（R47）。
+- [ ] `agent-map.yaml` 中所有 `visibility: public` 插件均为 `lifecycle: active` 且通过 R47 公开集合检查。
 - [ ] `plugins/` 下不存在未登记插件目录（磁盘与 `agent-map.yaml` 一致）。
 - [ ] 插件名称均不使用 `dc-` 前缀。
 - [ ] `diagram` 仅包含 `diagram-er`、`diagram-module`、`diagram-sequence`、`diagram-usecase`。
@@ -587,7 +587,7 @@ uv run pytest
 ### 10.4 公开导出
 
 - [ ] 公开集合精确为 1 个插件、1 个技能、4 个辅助目录。
-- [ ] 公开 Marketplace 仅包含 `diagram-drawing`。
+- [ ] 公开 Marketplace 仅包含 `visibility: public` 插件。
 - [ ] 导出树无私有插件、退役技能、治理文件、秘密、个人路径、缓存、权重或链接。
 - [ ] 公开仓库使用全新历史，发布动作单独审批。
 

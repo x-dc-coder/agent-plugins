@@ -187,22 +187,30 @@ def _private_plugins(agent_map: dict[str, Any]) -> set[str]:
     }
 
 
-def _validate_public_set(agent_map: dict[str, Any]) -> None:
-    plugins = agent_map["plugins"]
-    public = {
-        name for name, config in plugins.items()
+def _public_plugins(agent_map: dict[str, Any]) -> set[str]:
+    return {
+        name for name, config in agent_map["plugins"].items()
         if isinstance(config, dict) and config.get("visibility") == "public"
     }
-    if public != {PUBLIC_PLUGIN}:
-        raise ExportError(
-            f"R47: visibility: public 集合必须精确为 {PUBLIC_PLUGIN}，实际为 {sorted(public)}"
-        )
+
+
+def _validate_public_set(agent_map: dict[str, Any]) -> None:
+    plugins = agent_map["plugins"]
+    public = _public_plugins(agent_map)
+    if not public:
+        raise ExportError("R47: 至少需要一个 visibility: public 插件用于公开聚合市场导出")
+    for name in sorted(public):
+        cfg = plugins[name]
+        lifecycle = cfg.get("lifecycle", "active")
+        if lifecycle in {"incubating", "retiring"}:
+            raise ExportError(f"R01/R47: {name} 的 lifecycle={lifecycle} 不允许设为 public")
 
 
 def _private_dependency_names(agent_map: dict[str, Any]) -> set[str]:
+    public_plugins = _public_plugins(agent_map)
     names = set(RETIRED_SKILLS) | set(RETIRED_DIAGRAM_HELPERS) | _private_plugins(agent_map)
     for plugin_name, config in agent_map["plugins"].items():
-        if plugin_name == PUBLIC_PLUGIN or not isinstance(config, dict):
+        if plugin_name in public_plugins or not isinstance(config, dict):
             continue
         names.add(plugin_name)
         names.update(str(skill) for skill in config.get("skills") or [])
@@ -225,12 +233,18 @@ def _validate_relative_path(path: str, violations: _Violations, private_plugins:
             violations.add("R50", path, "包含模型权重或个人本地数据库")
 
 
-def _collect_plugin_files(plugin_root: Path, private_plugins: set[str]) -> dict[str, Path]:
+def _collect_plugin_files(
+    plugin_name: str,
+    plugin_root: Path,
+    plugin_config: dict[str, Any],
+    private_plugins: set[str],
+) -> dict[str, Path]:
     violations = _Violations()
     _assert_plain_path(plugin_root)
     if not plugin_root.is_dir():
         raise ExportError(f"R49: 公开插件目录不存在: {plugin_root}")
     files: dict[str, Path] = {}
+    declared_skills = {str(s) for s in plugin_config.get("skills") or []}
 
     def visit(directory: Path) -> None:
         try:
@@ -258,19 +272,31 @@ def _collect_plugin_files(plugin_root: Path, private_plugins: set[str]) -> dict[
     visit(plugin_root)
     for relative in files:
         parts = Path(relative).parts
-        if parts and parts[0] == "skills" and (len(parts) < 2 or parts[1] != "diagram"):
-            violations.add("R47", relative, "公开插件只能包含 diagram 技能")
-        if len(parts) >= 4 and parts[:3] == ("skills", "diagram", "scripts"):
+        if parts and parts[0] == "skills":
+            if len(parts) < 2 or (parts[1] != "_shared" and parts[1] not in declared_skills):
+                violations.add("R47", relative, f"公开插件 {plugin_name} 包含未声明的技能目录")
+        if plugin_name == PUBLIC_PLUGIN and len(parts) >= 4 and parts[:3] == ("skills", "diagram", "scripts"):
             if parts[3] not in HELPERS:
                 violations.add("R47", relative, f"公开插件只能包含四个图表辅助目录: {parts[3]}")
     if violations.messages:
         raise ExportError("\n".join(violations.messages))
-    for relative in REQUIRED_FILES:
-        if relative not in files:
-            raise ExportError(f"R49: 公开插件缺少必需文件 {relative}")
-    for relative in REQUIRED_DIRS:
-        if not (plugin_root / relative).is_dir():
-            raise ExportError(f"R49: 公开插件缺少必需目录 {relative}")
+
+    if plugin_name == PUBLIC_PLUGIN:
+        for relative in REQUIRED_FILES:
+            if relative not in files:
+                raise ExportError(f"R49: 公开插件缺少必需文件 {relative}")
+        for relative in REQUIRED_DIRS:
+            if not (plugin_root / relative).is_dir():
+                raise ExportError(f"R49: 公开插件缺少必需目录 {relative}")
+    else:
+        base_required = ("plugin.json", ".claude-plugin/plugin.json", "README.md", "LICENSE")
+        for relative in base_required:
+            if relative not in files:
+                raise ExportError(f"R49: 公开插件 {plugin_name} 缺少必需文件 {relative}")
+        for skill in sorted(declared_skills):
+            skill_md = f"skills/{skill}/SKILL.md"
+            if skill_md not in files:
+                raise ExportError(f"R49: 公开插件 {plugin_name} 缺少技能文件 {skill_md}")
     return files
 
 
@@ -370,25 +396,34 @@ def build_export(root: Path) -> ExportPlan:
     _assert_plain_path(root)
     agent_map = _load_agent_map(root)
     _validate_public_set(agent_map)
+    public_plugins = sorted(_public_plugins(agent_map))
     private_plugins = _private_plugins(agent_map)
-    plugin_root = root / "plugins" / PUBLIC_PLUGIN
-    source_files = _collect_plugin_files(plugin_root, private_plugins)
-    plugin_config = agent_map["plugins"][PUBLIC_PLUGIN]
-    files = {
-        f"plugins/{PUBLIC_PLUGIN}/{relative}": path.read_bytes()
-        for relative, path in sorted(source_files.items())
-    }
-    files[".claude-plugin/marketplace.json"] = _canonical_json_bytes({
-        "name": "agent-plugins",
-        "owner": {"name": plugin_config.get("author", {}).get("name", "x-dc")},
-        "plugins": [{
-            "name": PUBLIC_PLUGIN,
-            "source": f"./plugins/{PUBLIC_PLUGIN}",
+
+    files: dict[str, bytes] = {}
+    marketplace_entries: list[dict[str, Any]] = []
+    owner_name = "x-dc"
+
+    for plugin_name in public_plugins:
+        plugin_root = root / "plugins" / plugin_name
+        plugin_config = agent_map["plugins"][plugin_name]
+        source_files = _collect_plugin_files(plugin_name, plugin_root, plugin_config, private_plugins)
+        for relative, path in sorted(source_files.items()):
+            files[f"plugins/{plugin_name}/{relative}"] = path.read_bytes()
+        if isinstance(plugin_config.get("author"), dict) and plugin_config["author"].get("name"):
+            owner_name = plugin_config["author"]["name"]
+        marketplace_entries.append({
+            "name": plugin_name,
+            "source": f"./plugins/{plugin_name}",
             "description": plugin_config.get("description", ""),
             "version": plugin_config.get("version", ""),
             "category": plugin_config.get("category", ""),
             "strict": True,
-        }],
+        })
+
+    files[".claude-plugin/marketplace.json"] = _canonical_json_bytes({
+        "name": "agent-plugins",
+        "owner": {"name": owner_name},
+        "plugins": marketplace_entries,
     })
     files[".agents/plugins.json"] = _canonical_json_bytes({"entries": [{"path": "./plugins"}]})
 

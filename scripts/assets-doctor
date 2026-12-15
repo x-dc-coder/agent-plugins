@@ -442,9 +442,9 @@ def check_farm(rep: Report) -> None:
                     rep.add(g, "crit", helper, f"辅助目录缺失: {helper}")
 
     public_plugins = {plugin.plugin_id for plugin in plugins if plugin.visibility == "public"}
-    if public_plugins != {"diagram-drawing"}:
+    if not public_plugins:
         rep.add(g, "crit", "public-set",
-                f"visibility: public 集合必须精确为 diagram-drawing，实际为 {sorted(public_plugins)}（R47）")
+                "至少需要一个 visibility: public 插件用于公开聚合市场导出（R47）")
 
     configured_plugins = agent_map.get("plugins") if isinstance(agent_map.get("plugins"), dict) else {}
     for core_plugin, core_skills in CORE_PLUGINS.items():

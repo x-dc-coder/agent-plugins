@@ -125,7 +125,6 @@ def test_validate_rejects_public_incubating_or_retiring_plugin(tmp_path: Path, l
         and "private" in issue["message"]
         for issue in issues
     )
-    assert any(issue["rule"] == "R47" for issue in issues)
 
 
 def test_validate_rejects_unregistered_plugin_directory(tmp_path: Path) -> None:

@@ -223,20 +223,41 @@ def test_symlink_presence_fails_closed(exporter, workspace: Path) -> None:
         exporter.build_export(workspace)
 
 
-@pytest.mark.parametrize("mutation", ["extra-public", "missing-public", "missing-required"])
+@pytest.mark.parametrize("mutation", ["missing-public", "missing-required", "incubating-public"])
 def test_public_set_and_completeness_fail_closed(exporter, workspace: Path, mutation: str) -> None:
     map_path = workspace / "agent-map.yaml"
     data = yaml.safe_load(map_path.read_text(encoding="utf-8"))
     plugin = workspace / "plugins" / PUBLIC_PLUGIN
-    if mutation == "extra-public":
-        data["plugins"]["task-hub"]["visibility"] = "public"
-    elif mutation == "missing-public":
+    if mutation == "missing-public":
         data["plugins"][PUBLIC_PLUGIN]["visibility"] = "private"
+    elif mutation == "incubating-public":
+        data["plugins"][PUBLIC_PLUGIN]["lifecycle"] = "incubating"
     else:
         (plugin / "LICENSE").unlink()
     _write(map_path, yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
-    with pytest.raises(exporter.ExportError, match="R4[79]"):
+    with pytest.raises(exporter.ExportError, match="R(?:01/)?4[79]"):
         exporter.build_export(workspace)
+
+
+def test_multiple_public_plugins_aggregate_into_single_marketplace(exporter, workspace: Path) -> None:
+    map_path = workspace / "agent-map.yaml"
+    data = yaml.safe_load(map_path.read_text(encoding="utf-8"))
+    data["plugins"]["task-hub"]["visibility"] = "public"
+    _write(map_path, yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
+
+    th_root = workspace / "plugins" / "task-hub"
+    _write(th_root / "plugin.json", json.dumps({"name": "task-hub", "version": "1.0.0", "description": "Task hub."}))
+    _write(th_root / ".claude-plugin" / "plugin.json", json.dumps({"name": "task-hub", "version": "1.0.0", "description": "Task hub."}))
+    _write(th_root / "README.md", "# task-hub\n")
+    _write(th_root / "LICENSE", "MIT License\n")
+    _write(th_root / "skills" / "task-hub" / "SKILL.md", "---\nname: task-hub\ndescription: Task hub.\nmetadata:\n  plugin: task-hub\n  version: \"1.0.0\"\n---\n")
+
+    plan = exporter.build_export(workspace)
+    marketplace = json.loads(plan.files[".claude-plugin/marketplace.json"].decode("utf-8"))
+    assert [entry["name"] for entry in marketplace["plugins"]] == ["diagram-drawing", "task-hub"]
+    assert any(path.startswith("plugins/diagram-drawing/") for path in plan.files)
+    assert any(path.startswith("plugins/task-hub/") for path in plan.files)
+    assert not any(path.startswith("plugins/agent-infra/") for path in plan.files)
 
 
 def test_unowned_output_is_never_overwritten(exporter, workspace: Path, tmp_path: Path) -> None:
