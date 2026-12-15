@@ -3,6 +3,10 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$JsonlPath,
 
+    [string]$DebugPath = '',
+
+    [int]$ChildPid = 0,
+
     [switch]$Detailed,
 
     [Parameter(ValueFromPipeline = $true)]
@@ -22,14 +26,28 @@ begin {
     $writer.AutoFlush = $true
 
     $statusPath = "$JsonlPath.status.json"
+    $existingStartedAt = $null
+    if (Test-Path -LiteralPath $statusPath) {
+        try {
+            $prev = Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json
+            if ($prev -and $prev.started_at) { $existingStartedAt = [string]$prev.started_at }
+            if ($ChildPid -le 0 -and $prev -and $prev.pid) { $ChildPid = [int]$prev.pid }
+        } catch {}
+    }
+
+    $nowIso = [DateTime]::UtcNow.ToString('o')
     $statusState = [ordered]@{
-        schema_version         = 1
+        schema_version         = 2
         jsonl_path             = $JsonlPath
+        debug_path             = if ($DebugPath) { $DebugPath } else { $null }
+        pid                    = if ($ChildPid -gt 0) { $ChildPid } else { $null }
+        wrapper_pid            = $PID
         session_id             = $null
         model                  = $null
         permission_mode        = $null
-        started_at             = [DateTime]::UtcNow.ToString('o')
-        last_event_at          = [DateTime]::UtcNow.ToString('o')
+        started_at             = if ($existingStartedAt) { $existingStartedAt } else { $nowIso }
+        last_event_at          = $nowIso
+        last_progress_at       = $nowIso
         exited                 = $false
         exited_at              = $null
         event_count            = 0
@@ -38,8 +56,13 @@ begin {
         result_subtype         = $null
         num_turns              = $null
         duration_ms            = $null
+        wall_duration_ms       = $null
         max_turns_reached      = $false
+        prompt_ack_timeout     = $false
+        cancellation_category  = $null
         permission_error       = $false
+        active_tool_call       = $null
+        last_tool_name         = $null
         last_error             = $null
         aborted_without_result = $false
     }
@@ -81,6 +104,14 @@ begin {
         $single = ($Text -replace "[\r\n]+", ' ').Trim()
         if ($single.Length -le $MaxLen) { return $single }
         return $single.Substring(0, $MaxLen) + '...'
+    }
+
+    function Protect-SensitiveText([string]$Text) {
+        if ([string]::IsNullOrEmpty($Text)) { return '' }
+        $masked = $Text -replace '(?i)([?&](?:api[_-]?key|token|key|secret|password|auth|signature)=)[^&\s"'']+', '$1***'
+        $masked = $masked -replace '(?i)(Bearer\s+)[A-Za-z0-9._\-]+', '$1***'
+        $masked = $masked -replace '(?i)(x-api-key["'':=\s]+)[A-Za-z0-9._\-]+', '$1***'
+        return $masked
     }
 
     function Get-ToolMeta($ToolCallObj) {
@@ -139,7 +170,12 @@ process {
     } catch {
         if ($lineStr -match 'permission required|headless run cannot ask for approval|User cancelled') {
             $statusState.permission_error = $true
-            $statusState.last_error = Format-Truncate $lineStr 200
+            $statusState.last_error = Format-Truncate (Protect-SensitiveText $lineStr) 200
+            Save-Status
+        } elseif ($lineStr -match 'prompt_ack_timeout') {
+            $statusState.prompt_ack_timeout = $true
+            $statusState.cancellation_category = 'prompt_ack_timeout'
+            $statusState.last_error = Format-Truncate (Protect-SensitiveText $lineStr) 200
             Save-Status
         }
         Write-Output $lineStr
@@ -153,6 +189,7 @@ process {
     switch ($type) {
         'system' {
             if ($sub -eq 'init') {
+                $statusState.last_progress_at = [DateTime]::UtcNow.ToString('o')
                 $statusState.session_id = $obj.session_id
                 $statusState.model = $obj.model
                 $statusState.permission_mode = $obj.permissionMode
@@ -163,6 +200,7 @@ process {
         'thinking' {
             if ($sub -eq 'delta') {
                 $now = [DateTime]::UtcNow
+                $statusState.last_progress_at = $now.ToString('o')
                 if ($thinkingChunks -eq 0) {
                     $thinkStart = $now
                     $lastThinkLog = $now
@@ -180,6 +218,7 @@ process {
                     $lastStatusFlush = $now
                 }
             } elseif ($sub -eq 'completed') {
+                $statusState.last_progress_at = [DateTime]::UtcNow.ToString('o')
                 $elapsed = if ($thinkStart) { [math]::Round(([DateTime]::UtcNow - $thinkStart).TotalSeconds, 1) } else { 0 }
                 if ($Detailed -and ($thinkingChunks -ge 8 -or $elapsed -ge 2.0)) {
                     Write-Output ("[{0}] [thinking] done ({1}s, {2} chunks)" -f $ts, $elapsed, $thinkingChunks)
@@ -193,8 +232,11 @@ process {
         'tool_call' {
             $callId = $obj.call_id
             if ($sub -eq 'started') {
+                $statusState.last_progress_at = [DateTime]::UtcNow.ToString('o')
                 $toolCount++
                 $meta = Get-ToolMeta $obj.tool_call
+                $statusState.active_tool_call = $meta.Sub
+                $statusState.last_tool_name = $meta.Sub
                 if ($callId) {
                     $toolLabels[$callId] = @{ Num = $toolCount; Kind = $meta.Kind; Sub = $meta.Sub; Label = $meta.Label }
                 }
@@ -205,7 +247,10 @@ process {
                     Write-Output ("[{0}] [shell ->] {1}" -f $ts, ($meta.Label -replace '^shell:\s*', ''))
                 }
             } elseif ($sub -eq 'completed') {
+                $statusState.last_progress_at = [DateTime]::UtcNow.ToString('o')
+                $statusState.active_tool_call = $null
                 $meta = Get-ToolMeta $obj.tool_call
+                $statusState.last_tool_name = $meta.Sub
                 $info = if ($callId -and $toolLabels.ContainsKey($callId)) { $toolLabels[$callId] } else { @{ Num = $toolCount; Kind = $meta.Kind; Sub = $meta.Sub; Label = $meta.Label } }
 
                 $durMs = 0.0
@@ -223,7 +268,7 @@ process {
                     if ($errJson -match 'User cancelled|permission required|headless run cannot ask for approval') {
                         $statusState.permission_error = $true
                     }
-                    $statusState.last_error = Format-Truncate $errJson 200
+                    $statusState.last_error = Format-Truncate (Protect-SensitiveText $errJson) 200
                     Save-Status
                 }
                 $extra = ''
@@ -261,6 +306,7 @@ process {
         }
         'assistant' {
             if ($sub -ne 'delta' -and -not $obj.PSObject.Properties['timestamp_ms'] -and $obj.message -and $obj.message.content) {
+                $statusState.last_progress_at = [DateTime]::UtcNow.ToString('o')
                 Flush-Explore $ts
                 $text = ($obj.message.content | Where-Object { $_.type -eq 'text' } | ForEach-Object { $_.text }) -join ''
                 if ($text) {
@@ -271,6 +317,8 @@ process {
         }
         'result' {
             Flush-Explore $ts
+            $statusState.last_progress_at = [DateTime]::UtcNow.ToString('o')
+            $statusState.active_tool_call = $null
             $statusState.has_result = $true
             $statusState.is_error = [bool]$obj.is_error
             $statusState.result_subtype = $obj.subtype
@@ -278,6 +326,7 @@ process {
             $statusState.duration_ms = $obj.duration_ms
             if ($obj.subtype -match 'max_turns' -or ($obj.is_error -eq $true -and $obj.result -and $obj.result -match 'max.?turns')) {
                 $statusState.max_turns_reached = $true
+                $statusState.cancellation_category = 'max_turns_reached'
             }
             Save-Status -Force
 
@@ -294,9 +343,36 @@ process {
 }
 
 end {
+    $nowEnd = [DateTime]::UtcNow
     $statusState.exited = $true
-    $statusState.exited_at = [DateTime]::UtcNow.ToString('o')
-    $statusState.aborted_without_result = (-not [bool]$statusState.has_result)
+    $statusState.exited_at = $nowEnd.ToString('o')
+    $statusState.active_tool_call = $null
+    try {
+        $startDt = [DateTimeOffset]::Parse($statusState.started_at)
+        $statusState.wall_duration_ms = [int][math]::Max(0, [math]::Round(($nowEnd - $startDt.UtcDateTime).TotalMilliseconds))
+    } catch {}
+
+    # 无 result 事件时，回扫 debug 日志尾部识别取消终态（max_turns_reached / prompt_ack_timeout）
+    if (-not [bool]$statusState.has_result) {
+        $resolvedDebug = if ($DebugPath) { $DebugPath } elseif ($JsonlPath -match '\.jsonl$') { $JsonlPath -replace '\.jsonl$', '.debug.log' } else { '' }
+        if ($resolvedDebug -and (Test-Path -LiteralPath $resolvedDebug)) {
+            try {
+                $debugTail = (Get-Content -LiteralPath $resolvedDebug -Tail 120 -ErrorAction SilentlyContinue) -join "`n"
+                if ($debugTail -match 'cancellationCategory\s*=\s*max_turns_reached' -or $debugTail -match 'max_turns_reached') {
+                    $statusState.max_turns_reached = $true
+                    $statusState.cancellation_category = 'max_turns_reached'
+                } elseif ($debugTail -match 'prompt_ack_timeout') {
+                    $statusState.prompt_ack_timeout = $true
+                    $statusState.cancellation_category = 'prompt_ack_timeout'
+                    if (-not $statusState.last_error) {
+                        $statusState.last_error = 'prompt_ack_timeout: the agent did not acknowledge the prompt within 120s'
+                    }
+                }
+            } catch {}
+        }
+    }
+
+    $statusState.aborted_without_result = (-not [bool]$statusState.has_result -and -not [bool]$statusState.max_turns_reached -and -not [bool]$statusState.prompt_ack_timeout)
     Save-Status -Force
 
     if ($writer) {

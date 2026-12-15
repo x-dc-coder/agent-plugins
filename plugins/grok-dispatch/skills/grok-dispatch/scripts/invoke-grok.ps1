@@ -657,10 +657,64 @@ if ($DryRun) {
     exit 0
 }
 
-# ── 启动前清理旧 status.json，防止复用路径误读上轮状态 ────────────────────
+# ── 启动前清理旧 status.json 并预写 STARTING 状态，消除 watcher 启动竞态 ──
 $statusPath = "$JsonlPath.status.json"
 if (Test-Path -LiteralPath $statusPath) {
     Remove-Item -LiteralPath $statusPath -Force
+}
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$preInitNow = [DateTime]::UtcNow.ToString('o')
+$preInitStatus = [ordered]@{
+    schema_version         = 2
+    jsonl_path             = $JsonlPath
+    debug_path             = $debugPath
+    pid                    = $null
+    wrapper_pid            = $PID
+    session_id             = $null
+    model                  = $null
+    permission_mode        = $permissionMode
+    started_at             = $preInitNow
+    last_event_at          = $preInitNow
+    last_progress_at       = $preInitNow
+    exited                 = $false
+    exited_at              = $null
+    event_count            = 0
+    has_result             = $false
+    is_error               = $false
+    result_subtype         = $null
+    num_turns              = $null
+    duration_ms            = $null
+    wall_duration_ms       = $null
+    max_turns_reached      = $false
+    prompt_ack_timeout     = $false
+    cancellation_category  = $null
+    permission_error       = $false
+    active_tool_call       = $null
+    last_tool_name         = $null
+    last_error             = $null
+    aborted_without_result = $false
+}
+try {
+    $parentDir = Split-Path -Parent $statusPath
+    if ($parentDir -and -not (Test-Path -LiteralPath $parentDir)) {
+        New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+    }
+    [System.IO.File]::WriteAllText($statusPath, ($preInitStatus | ConvertTo-Json -Depth 4 -Compress), $utf8NoBom)
+} catch {}
+
+# ── 只读诊断：检查 ~/.grok/auth.json 是否存在过期 OIDC 会话 ──────────────
+$authJsonPath = Join-Path $HOME '.grok\auth.json'
+if (Test-Path -LiteralPath $authJsonPath) {
+    try {
+        $authData = Get-Content -LiteralPath $authJsonPath -Raw | ConvertFrom-Json -ErrorAction Stop
+        $oidc = $authData.oidc_session
+        if ($oidc -and $oidc.expires_at) {
+            $expDt = [DateTimeOffset]::Parse([string]$oidc.expires_at)
+            if ($expDt.UtcDateTime -lt [DateTime]::UtcNow) {
+                [Console]::Error.WriteLine("[invoke-grok] WARN: 检测到 ~/.grok/auth.json 中的 OIDC 会话已过期，若 auth.x.ai 不可达可能触发 120s prompt_ack_timeout。")
+            }
+        }
+    } catch {}
 }
 
 # ── 执行并透传真实退出码 ────────────────────────────────────────────────
@@ -670,6 +724,7 @@ if (-not (Test-Path -LiteralPath $teeScript)) {
 }
 
 $teeArgs = @{ JsonlPath = $JsonlPath }
+if ($debugPath) { $teeArgs['DebugPath'] = $debugPath }
 if ($Detailed) { $teeArgs['Detailed'] = $true }
 
 # 兼容 Profile 中 `function grok` 读取调用方 $script:GrokRealBin / $script:GrokProxyUrl 的行为
@@ -680,10 +735,88 @@ if (-not $script:GrokProxyUrl) {
     $script:GrokProxyUrl = if ($env:GROK_PROXY_URL) { $env:GROK_PROXY_URL } else { 'http://127.0.0.1:7890' }
 }
 
+$resolvedRealBin = $null
+if ($script:GrokRealBin -and (Test-Path -LiteralPath $script:GrokRealBin)) {
+    $resolvedRealBin = $script:GrokRealBin
+} else {
+    $grokApp = Get-Command grok -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($grokApp) { $resolvedRealBin = $grokApp.Source }
+}
+
 $global:LASTEXITCODE = 0
 $grokArgArray = $FinalGrokArgs.ToArray()
-& grok @grokArgArray 2>&1 | & $teeScript @teeArgs
-$grokExit = $LASTEXITCODE
+$grokExit = 0
+
+if ($resolvedRealBin) {
+    # 独立进程模式：显式关闭 stdin，分离 stderr 避免污染 jsonl，并记录真实子进程 PID
+    $bypassProxy = ($env:GROK_PROXY_DISABLED -eq '1')
+    $passArgs = [System.Collections.Generic.List[string]]::new()
+    foreach ($a in $grokArgArray) {
+        if ($a -eq '--no-proxy') { $bypassProxy = $true } else { $passArgs.Add([string]$a) }
+    }
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $resolvedRealBin
+    foreach ($a in $passArgs) { $psi.ArgumentList.Add($a) }
+    $psi.WorkingDirectory = (Get-Location).Path
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+
+    if (-not $bypassProxy -and $script:GrokProxyUrl) {
+        foreach ($pn in @('HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'https_proxy', 'http_proxy', 'all_proxy')) {
+            $psi.Environment[$pn] = $script:GrokProxyUrl
+        }
+        $psi.Environment['NO_PROXY'] = '127.0.0.1,localhost,::1'
+        $psi.Environment['no_proxy'] = '127.0.0.1,localhost,::1'
+    }
+
+    $stderrPath = "$JsonlPath.stderr.log"
+    $stderrWriter = [System.IO.StreamWriter]::new($stderrPath, $false, $utf8NoBom)
+    $stderrWriter.AutoFlush = $true
+
+    $proc = [System.Diagnostics.Process]::new()
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    $proc.StandardInput.Close()
+
+    $teeArgs['ChildPid'] = $proc.Id
+    try {
+        $preInitStatus.pid = $proc.Id
+        [System.IO.File]::WriteAllText($statusPath, ($preInitStatus | ConvertTo-Json -Depth 4 -Compress), $utf8NoBom)
+    } catch {}
+
+    $stderrTask = [System.Threading.Tasks.Task]::Run([Action]{
+        while (-not $proc.StandardError.EndOfStream) {
+            $errLine = $proc.StandardError.ReadLine()
+            if ($null -ne $errLine) {
+                $stderrWriter.WriteLine($errLine)
+                [Console]::Error.WriteLine($errLine)
+            }
+        }
+    })
+
+    try {
+        & {
+            while (-not $proc.StandardOutput.EndOfStream) {
+                $outLine = $proc.StandardOutput.ReadLine()
+                if ($null -ne $outLine) { $outLine }
+            }
+        } | & $teeScript @teeArgs
+        $proc.WaitForExit()
+        $stderrTask.Wait(3000) | Out-Null
+        $grokExit = $proc.ExitCode
+    } finally {
+        if ($stderrWriter) { $stderrWriter.Dispose() }
+        if ($proc) { $proc.Dispose() }
+    }
+} else {
+    & grok @grokArgArray 2>&1 | & $teeScript @teeArgs
+    $grokExit = $LASTEXITCODE
+}
 
 $st = $null
 $finalExit = $grokExit
@@ -708,9 +841,10 @@ try {
         }
     }
     $derivedState = if ($st) {
-        if ($st.has_result) {
-            if ($st.max_turns_reached) { 'MAX_TURNS_REACHED' }
-            elseif (-not $st.is_error) { 'DONE_OK' }
+        if ($st.max_turns_reached) { 'MAX_TURNS_REACHED' }
+        elseif ($st.PSObject.Properties['prompt_ack_timeout'] -and $st.prompt_ack_timeout) { 'PROMPT_ACK_TIMEOUT' }
+        elseif ($st.has_result) {
+            if (-not $st.is_error) { 'DONE_OK' }
             else { 'DONE_ERR' }
         } elseif ($st.exited) { 'ABORTED_NO_RESULT' }
         else { 'UNKNOWN' }
@@ -718,28 +852,34 @@ try {
         if ($finalExit -eq 0) { 'DONE_OK' } else { 'ABORTED_NO_RESULT' }
     }
     $histEntry = [ordered]@{
-        timestamp   = [DateTime]::UtcNow.ToString('o')
-        cwd         = $targetCwd
-        slug        = $Slug
-        mode        = if ($Mode) { $Mode } else { 'pass-through' }
-        model       = if ($st -and $st.model) { $st.model } else { $argModel }
-        skills      = @($resolvedSkills | ForEach-Object { $_.Name })
-        session_id  = if ($st) { $st.session_id } else { $null }
-        state       = $derivedState
-        exit_code   = $finalExit
-        duration_ms = if ($st) { $st.duration_ms } else { $null }
-        jsonl_path  = $JsonlPath
+        timestamp        = [DateTime]::UtcNow.ToString('o')
+        cwd              = $targetCwd
+        slug             = $Slug
+        mode             = if ($Mode) { $Mode } else { 'pass-through' }
+        model            = if ($st -and $st.model) { $st.model } else { $argModel }
+        skills           = @($resolvedSkills | ForEach-Object { $_.Name })
+        session_id       = if ($st) { $st.session_id } else { $null }
+        state            = $derivedState
+        exit_code        = $finalExit
+        duration_ms      = if ($st) { $st.duration_ms } else { $null }
+        wall_duration_ms = if ($st -and $st.PSObject.Properties['wall_duration_ms']) { $st.wall_duration_ms } else { $null }
+        jsonl_path       = $JsonlPath
     }
     $histLine = ($histEntry | ConvertTo-Json -Depth 4 -Compress) + "`n"
     $histPath = Join-Path $HOME '.grok\dispatch-history.jsonl'
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    for ($try = 0; $try -lt 3; $try++) {
+    $mtx = $null
+    $acquired = $false
+    try {
+        $mtx = [System.Threading.Mutex]::new($false, 'Local\GrokDispatchHistoryMutex')
         try {
-            [System.IO.File]::AppendAllText($histPath, $histLine, $utf8NoBom)
-            break
-        } catch {
-            Start-Sleep -Milliseconds 120
+            $acquired = $mtx.WaitOne(5000)
+        } catch [System.Threading.AbandonedMutexException] {
+            $acquired = $true
         }
+        [System.IO.File]::AppendAllText($histPath, $histLine, $utf8NoBom)
+    } finally {
+        if ($acquired -and $mtx) { $mtx.ReleaseMutex() }
+        if ($mtx) { $mtx.Dispose() }
     }
 } catch {}
 
