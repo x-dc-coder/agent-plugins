@@ -7,15 +7,15 @@
 
 本规范约束插件技能运行后产生的文件产物、中间产物与跨会话状态的落盘位置与命名，适用于当前 `diagram-drawing` 插件及其四个图表辅助脚本，也适用于未来使用仓库共享输出模块的 Python 插件。实现基准为插件内 `plugins/diagram-drawing/lib/output.py`（R20）与仓库根 `scripts/common.py`（`plan_output` / `OutputPlan` / `commit_final`）。本规范不覆盖写入用户项目源码树的安装/脚手架动作，也不覆盖自动化巡检与更新聚合器自身账本的详细格式（见 [0009](./0009-governance-plugin-assets.md) 与 [0010](./0010-governance-plugin-snapshot.md)）。
 
-当前事实：`diagram-drawing` 的四类图表默认写入 `<cwd>/skills-output/drawing/<timestamp>/<diagram-type>/<default-name>`，显式 `--output`/`--out` 优先；插件脚本通过 `Path(__file__)` 定位插件根并运行于 `uv run --project <plugin-root>`，不导入仓库根私有脚本。仓库根 `scripts/common.py` 提供带审计副本的统一输出规划，供仓库治理脚本使用。
+当前事实：`diagram-drawing` 的四类图表默认写入 `<cwd>/skills-output/drawing/<timestamp>/<diagram-type>/<default-name>`，显式 `--output`/`--out` 优先；插件脚本通过 `Path(__file__)` 定位插件根并运行于 `uv run --project <plugin-root>`，不导入仓库根私有脚本。仓库根 `scripts/common.py` 提供带审计副本的统一输出规划，供仓库治理脚本使用。已登记的输出位置例外见 P-11 的 `exp-contract-experiment-tree`。
 
 ## 规范条款
 
-**P-01 统一产物树。** 技能默认产物必须落到当前工作目录下的 `<cwd>/skills-output/<分组>/...`，禁止在插件目录内创建 `output/`、`data/`、`cache/`、`-workspace/` 或任何运行期产物目录，禁止硬编码旧用户目录或旧两级回退路径。原因：插件目录保持只读可导出，运行产物集中可清理。
+**P-01 统一产物树。** 技能默认产物必须落到当前工作目录下的 `<cwd>/skills-output/<分组>/...`，禁止在插件目录内创建 `output/`、`data/`、`cache/`、`-workspace/` 或任何运行期产物目录，禁止硬编码旧用户目录或旧两级回退路径。原因：插件目录保持只读可导出，运行产物集中可清理。已登记的输出位置例外见 P-11。
 
 **P-02 分组命名。** 产物分组由插件归属推导：`diagram-drawing` 固定映射为 `drawing`，其他插件使用插件 ID，无法定位时回落 `standalone`；仓库共享模块保留对历史 frontmatter 覆盖键的兼容读取，但 Lean v2 插件技能禁止写入该键，必须按插件归属统一落盘。原因：输出树层级可预测且不引入新的隐式元数据。
 
-**P-03 时间戳目录。** 每次运行使用独立时间戳目录，格式为本地时间 `YYYYMMDD-HHMMSS`，不含冒号以兼容 Windows；同一 CLI 进程内多次落盘共享同一进程级时间戳（`run_timestamp`），不同进程调用生成不同目录；时间戳目录天然防覆盖，不引入 `--reuse` 或 `latest.json` 之类的复用机制；最终文件名不携带时间戳。原因：路径字典序即时间序、可整批清理、跨平台安全。
+**P-03 时间戳目录。** 每次运行使用独立时间戳目录，格式为本地时间 `YYYYMMDD-HHMMSS`，不含冒号以兼容 Windows；同一 CLI 进程内多次落盘共享同一进程级时间戳（`run_timestamp`），不同进程调用生成不同目录；时间戳目录天然防覆盖，不引入 `--reuse` 或 `latest.json` 之类的复用机制；最终文件名不携带时间戳。原因：路径字典序即时间序、可整批清理、跨平台安全。已登记的输出位置例外见 P-11。
 
 **P-04 图表输出路径（R20）。** `diagram` 四个辅助脚本默认输出路径固定为 `<cwd>/skills-output/drawing/<timestamp>/<diagram-type>/<default-name>`，其中 `<diagram-type>` 只能是 `diagram-er`、`diagram-module`、`diagram-sequence`、`diagram-usecase`，且必须拒绝空值、`.`、`..` 或包含路径分隔符的类型名。默认文件名：`er-diagram.png`、`module-diagram.png`、`sequence-diagram.png`（`--format svg` 时为 `sequence-diagram.svg`）、`usecase-diagram.png`。`--output` / `--out` 优先级最高：带扩展名的路径按完整文件路径处理，无扩展名的路径按输出目录处理并拼接默认文件名；相对显式路径基于当前工作目录解析。原因：R20 固定产物结构并保持既有图表兼容。
 
@@ -32,6 +32,12 @@
 **P-10 跨设备路径与禁止项。** WSL 侧读写 Windows 盘必须使用 `/mnt/<drive>/...` 形式，禁止 `//wsl.localhost/` 或 `wsl$` UNC 路径；Windows 侧路径默认值必须可由 CLI 参数或环境变量覆盖；插件与脚本禁止硬编码个人绝对路径、固定盘符或指向仓库私有脚本的路径。原因：跨设备可移植，并满足 R18/R50 路径安全要求。
 
 **P-11 Git 忽略与例外登记。** 仓库内 `skills-output/` 已由 `.gitignore` 忽略；在用户项目中落盘时不得把产物写入需要提交的源码树，由用户项目或全局忽略规则防止污染。任何脱离统一产物树的输出位置例外（如直接写输入文件同级或外部固定目录）必须在本规范登记例外名称、位置、理由与清理策略，并由校验器或测试覆盖；禁止未登记的回退目录。原因：例外可见、可审计并防止静默扩散。
+
+已登记输出位置例外：
+
+| 例外名称 | 位置 | 理由 | 清理策略 |
+| --- | --- | --- | --- |
+| `exp-contract-experiment-tree` | 实验工作区 `<exp_root>`：用户项目场景下为 `<project>/experiments/`，包含 `<project>/experiments/runs/<run_id>/` 与 `<project>/experiments/canonical/`；完整路径约定为 `<exp_root>/env.schema.yaml` 与 `<exp_root>/{prereg,runs,outputs,env,canonical,sync,guards}`。`exp_root` 解析顺序为 `--exp-root` > 环境变量 `EXP_CONTRACT_ROOT` > 从当前目录向上查找的 `.exp-contract.yaml`，三者都不存在时失败而不静默落盘 | 实验契约需要稳定的 `run_id` 目录、可随实验仓库 Git 审计的预注册与权威索引，并将轻量台账 `runs/` 与重产物 `outputs/` 分离 | 轻量文件（`prereg/`、`runs/`、`env/`、`canonical/`、`sync/`、`guards/`）随实验仓库 Git 追踪并保留；`outputs/` 加入实验仓库 `.gitignore`，通过 `manifest.json` 校验和引用；作废使用 `*.voided-*` 标记；重产物由用户显式归档或清理；`run_ctx` 原子写入并遵守该目录规划，插件不写自身目录 |
 
 ## 正反例与边界
 

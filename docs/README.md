@@ -32,6 +32,7 @@
 | 0003 | [上下文预算与技能农场优化方案](./engineering/design/0003-skill-context-budget-optimization.md) | skill | superseded |
 | 0004 | [外部编排与模型渠道设计（Lean v2）](./engineering/design/0004-governance-external-orchestration.md) | governance | adr |
 | 0005 | [插件技能上下文预算设计（Lean v2）](./engineering/design/0005-plugin-context-budget.md) | plugin | adr |
+| 0006 | [exp-contract 科研实验契约与跨机治理插件设计](./engineering/design/0006-plugin-exp-contract.md) | plugin | adr |
 
 ### 规范模式（`spec/`）
 

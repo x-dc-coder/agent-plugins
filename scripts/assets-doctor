@@ -3,10 +3,10 @@
 
 检查范围（R01–R05, R09, R14–R20, R32–R39, R55, R57）：
   (a) contract  4 插件 / 5 活跃技能 / 4 图表辅助目录；R05 退役技能回流；R14/R15 frontmatter；
-                R18 个人路径与仓库路径扫描；R09 禁止 agents/；R32 2 MCP；R37 10 CLI
+                R18 个人路径与仓库路径扫描；R09 禁止 agents/；R32 3 MCP；R37 10 CLI
   (b) farm      agent-map.yaml 插件技能布局与磁盘一致性（plugins/<plugin>/skills/<skill>）
   (c) cli       registry.yaml 10 个保留 CLI 声明契约（实机可用性由 scripts/doctor 负责）
-  (d) mcp       codegraph 全局临时 stdio 声明、context7 官方托管、禁止 SSE/serverUrl
+  (d) mcp       codegraph 全局临时 stdio 声明、context7 官方托管、exp-contract-ledger 插件只读声明、禁止 SSE/serverUrl
   (e) models    模型渠道声明（文档：docs/engineering/design/0001-governance-model-channels.md）
   (f) app_roots App 自管根计数基线（若 registry.yaml 声明）
   (g) landing   着陆区居民（若 registry.yaml 声明）
@@ -74,7 +74,11 @@ RETIRED_SKILLS = {
     "wsl-windows-bridge", "proxy-ops", "cloudreve-storage", "dc-skill-creator",
 }
 RETIRED_DIAGRAM_DIRS = {"diagram-ers", "diagram-draft"}
-EXPECTED_MCPS = {"codegraph", "context7"}
+EXPECTED_MCPS = {"codegraph", "context7", "exp-contract-ledger"}
+PLUGIN_MCP_BINDINGS = {"exp-contract-ledger": "exp-contract"}
+PLUGIN_MCP_FORBIDDEN_KEYS = {"headers", "url", "serverUrl", "type"}
+SENSITIVE_ENV_KEY_RE = re.compile(r"(?i)(key|secret|token|password|auth|credential|api_key|access_token)")
+SAFE_ENV_VAR_RE = re.compile(r"^(Bearer\s+)?\$\{[A-Za-z0-9_]+\}$")
 RETIRED_MCPS = {
     "keenable", "vision", "browser", "zai-web-search", "zai-vision", "github", "tasks",
 }
@@ -194,6 +198,48 @@ def _forbidden_sse(node: Any) -> list[str]:
 
 
 # ── (a) 技能与插件契约 ──────────────────────────────────────────────────────
+
+def _plugin_mcp_policy_problems(mcps: dict, reg_mcp: list) -> list[str]:
+    """校验插件级 MCP 的只读 stdio 声明与安全约束（不进入全局分发）。"""
+    problems: list[str] = []
+    for name, expected_plugin in PLUGIN_MCP_BINDINGS.items():
+        cfg = mcps.get(name)
+        if isinstance(cfg, dict):
+            if cfg.get("scope") != "plugin":
+                problems.append(f"{name} 必须声明 scope: plugin（R32/R36）")
+            if cfg.get("plugin") != expected_plugin:
+                problems.append(f"{name} 必须绑定 plugin: {expected_plugin}（R36）")
+            if not str(name).startswith(f"{expected_plugin}-") or len(str(name)) <= len(expected_plugin) + 1:
+                problems.append(f"{name} 服务名必须使用 <plugin-id>-<server> 前缀（R36）")
+            if cfg.get("transport") != "stdio":
+                problems.append(f"{name} 必须为 stdio 传输（R35）")
+            if cfg.get("managed") is not False:
+                problems.append(f"{name} 必须声明 managed: false，不得进入全局分发（R32/R57）")
+            forbidden = PLUGIN_MCP_FORBIDDEN_KEYS & set(cfg)
+            if forbidden:
+                problems.append(f"{name} 含禁止字段: {sorted(forbidden)}（R35/R36）")
+            env = cfg.get("env")
+            if env is not None and not isinstance(env, dict):
+                problems.append(f"{name} 的 env 必须为映射（R36）")
+            elif isinstance(env, dict):
+                for key, value in env.items():
+                    if not isinstance(value, str):
+                        problems.append(f"{name} 的 env 值必须为字符串（R36）")
+                    elif SENSITIVE_ENV_KEY_RE.search(str(key)) and not SAFE_ENV_VAR_RE.match(value.strip()):
+                        problems.append(f"{name} env {key} 必须使用 ${{ENV_VAR}} 引用（R36）")
+        entry = next(
+            (item for item in reg_mcp if isinstance(item, dict) and item.get("name") == name),
+            None,
+        )
+        if isinstance(entry, dict):
+            if entry.get("scope") != "plugin" or entry.get("plugin") != expected_plugin:
+                problems.append(f"registry.yaml 的 {name} 必须声明 scope: plugin 且 plugin: {expected_plugin}（R32/R36）")
+            if entry.get("transport", "stdio") != "stdio":
+                problems.append(f"registry.yaml 的 {name} 必须为 stdio（R35）")
+            if "managed" in entry and entry.get("managed") is not False:
+                problems.append(f"registry.yaml 的 {name} 必须声明 managed: false（R32/R57）")
+    return problems
+
 
 def check_contract(rep: Report) -> None:
     g = "contract"
@@ -337,11 +383,11 @@ def check_contract(rep: Report) -> None:
     # R32/R34/R35 MCP 数量与策略
     mcps = agent_map.get("mcps") if isinstance(agent_map.get("mcps"), dict) else {}
     if set(mcps) != EXPECTED_MCPS:
-        crit("mcp-policy", f"MCP 必须精确保留 2 个: {sorted(EXPECTED_MCPS)}（实际 {sorted(mcps)}，R32）")
+        crit("mcp-policy", f"MCP 必须精确保留 {len(EXPECTED_MCPS)} 个: {sorted(EXPECTED_MCPS)}（实际 {sorted(mcps)}，R32）")
     reg_mcp = registry.get("mcp") or []
     reg_mcp_names = [str(e.get("name")) for e in reg_mcp if isinstance(e, dict)]
-    if set(reg_mcp_names) != EXPECTED_MCPS or len(reg_mcp) != 2:
-        crit("mcp-policy", f"registry.yaml 的 mcp 必须精确为 2 个: {sorted(EXPECTED_MCPS)}（R32）")
+    if set(reg_mcp_names) != EXPECTED_MCPS or len(reg_mcp) != len(EXPECTED_MCPS):
+        crit("mcp-policy", f"registry.yaml 的 mcp 必须精确为 {len(EXPECTED_MCPS)} 个: {sorted(EXPECTED_MCPS)}（R32）")
     codegraph = mcps.get("codegraph") if isinstance(mcps.get("codegraph"), dict) else {}
     expected_codegraph = {
         "scope": "global_temporary",
@@ -358,6 +404,8 @@ def check_contract(rep: Report) -> None:
     wrapper_keys = {"command", "args", "transport", "type", "url", "serverUrl", "env", "headers"} & set(context7)
     if wrapper_keys:
         crit("mcp-policy", f"不得为 context7 生成自定义包装: {sorted(wrapper_keys)}（R34）")
+    for problem in _plugin_mcp_policy_problems(mcps, reg_mcp):
+        crit("mcp-policy", problem)
     for problem in _forbidden_sse(mcps) + _forbidden_sse(reg_mcp):
         crit("mcp-policy", problem)
 
@@ -375,7 +423,7 @@ def check_contract(rep: Report) -> None:
     if not issues_found:
         rep.add(g, "ok", "contract",
                 f"{len(configured_plugins)} 个插件（含 4 个核心插件）/ {len(skill_files)} 个活跃技能 / "
-                "4 图表辅助目录 / 2 MCP / 10 CLI 契约巡检完成")
+                f"4 图表辅助目录 / {len(EXPECTED_MCPS)} MCP / 10 CLI 契约巡检完成")
 
 
 # ── (b) 插件技能布局与农场一致性 ─────────────────────────────────────────────
@@ -512,11 +560,11 @@ def check_mcp(rep: Report, reg: dict | None = None, offline: bool = True, deep: 
 
     mcps = agent_map.get("mcps") if isinstance(agent_map.get("mcps"), dict) else {}
     if set(mcps) != EXPECTED_MCPS:
-        rep.add(g, "crit", "mcp-policy", f"agent-map.yaml 必须精确保留 2 个 MCP: {sorted(EXPECTED_MCPS)}（R32）")
+        rep.add(g, "crit", "mcp-policy", f"agent-map.yaml 必须精确保留 {len(EXPECTED_MCPS)} 个 MCP: {sorted(EXPECTED_MCPS)}（R32）")
     reg_mcp = registry.get("mcp") or []
     reg_names = [str(e.get("name")) for e in reg_mcp if isinstance(e, dict)]
-    if set(reg_names) != EXPECTED_MCPS:
-        rep.add(g, "crit", "mcp-policy", f"registry.yaml 必须精确保留 2 个 MCP: {sorted(EXPECTED_MCPS)}（R32）")
+    if set(reg_names) != EXPECTED_MCPS or len(reg_mcp) != len(EXPECTED_MCPS):
+        rep.add(g, "crit", "mcp-policy", f"registry.yaml 必须精确保留 {len(EXPECTED_MCPS)} 个 MCP: {sorted(EXPECTED_MCPS)}（R32）")
     retired = sorted((set(mcps) | set(reg_names)) & RETIRED_MCPS)
     if retired:
         rep.add(g, "crit", "mcp-policy", f"退役 MCP 回流: {retired}（R32）")
@@ -536,6 +584,8 @@ def check_mcp(rep: Report, reg: dict | None = None, offline: bool = True, deep: 
     wrapper_keys = {"command", "args", "transport", "type", "url", "serverUrl", "env", "headers"} & set(context7)
     if wrapper_keys:
         rep.add(g, "crit", "mcp-policy", f"不得为 context7 生成自定义包装: {sorted(wrapper_keys)}（R34）")
+    for problem in _plugin_mcp_policy_problems(mcps, reg_mcp):
+        rep.add(g, "crit", "mcp-policy", problem)
 
     for problem in _forbidden_sse(mcps) + _forbidden_sse(reg_mcp):
         rep.add(g, "crit", "mcp-policy", problem)
@@ -568,7 +618,9 @@ def check_mcp(rep: Report, reg: dict | None = None, offline: bool = True, deep: 
 
     crit_count_after = len([i for i in rep.by(g) if i["level"] == "crit"])
     if crit_count_after == crit_count_before:
-        rep.add(g, "ok", "mcp-summary", "2 个保留 MCP 策略对账完成（codegraph 全局临时 / context7 官方托管）")
+        rep.add(g, "ok", "mcp-summary",
+                f"{len(EXPECTED_MCPS)} 个保留 MCP 策略对账完成（codegraph 全局临时 / context7 官方托管 / "
+                "exp-contract-ledger 插件只读）")
 
 
 # ── (e) 模型渠道（文档：docs/engineering/design/0001-governance-model-channels.md） ──

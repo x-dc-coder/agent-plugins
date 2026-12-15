@@ -5,6 +5,9 @@
 - 仅从 `agent-map.yaml`（mcps）与 `registry.yaml`（mcp）读取声明，且只为 `codegraph`
   生成全局临时配置（`stdio` + `codegraph serve --mcp`）。
 - `context7` 由官方 Marketplace 管理，永不生成自定义包装（R34）。
+- `exp-contract-ledger` 为 `exp-contract` 插件级只读 stdio MCP：仅做声明与安全性校验
+  （`scope: plugin`、`plugin: exp-contract`、`transport: stdio`、`managed: false`、无 SSE、
+  无明文凭据），永不进入 Grok/Claude 全局配置分发集合。
 - 明确禁止 SSE：`type: "sse"`、`transport: "sse"`、`serverUrl` 与 `/sse` 端点。
 - 分发目标：
   - Grok: `~/.grok/config.toml`（受安全标记块 BEGIN/END 保护，绝不触碰块外配置）
@@ -40,7 +43,12 @@ END_MARKER = "# END dc-farm mcp"
 
 MANAGED_MCP_NAMES = frozenset({"codegraph"})
 OFFICIAL_MCP_NAMES = frozenset({"context7"})
-ALLOWED_MCP_NAMES = MANAGED_MCP_NAMES | OFFICIAL_MCP_NAMES
+PLUGIN_MCP_PLUGINS = {"exp-contract-ledger": "exp-contract"}
+PLUGIN_MCP_NAMES = frozenset(PLUGIN_MCP_PLUGINS)
+ALLOWED_MCP_NAMES = MANAGED_MCP_NAMES | OFFICIAL_MCP_NAMES | PLUGIN_MCP_NAMES
+NON_MANAGED_MCP_NAMES = OFFICIAL_MCP_NAMES | PLUGIN_MCP_NAMES
+PLUGIN_MCP_ALLOWED_KEYS = frozenset({"scope", "plugin", "transport", "managed", "command", "args", "env"})
+PLUGIN_MCP_FORBIDDEN_KEYS = frozenset({"headers", "url", "serverUrl", "type"})
 RETIRED_MCP_NAMES = frozenset({
     "keenable", "vision", "browser", "zai-web-search", "zai-vision", "github", "tasks",
 })
@@ -114,6 +122,63 @@ def validate_credential_safety(mcp_name: str, config: Mapping[str, Any]) -> None
                         sys.exit(2)
 
 
+def _validate_plugin_mcp(name: str, cfg: Any, expected_plugin: str, where: str) -> None:
+    """校验插件级 MCP 声明与安全性；该服务不进入全局受控分发集合。"""
+    if not isinstance(cfg, Mapping):
+        raise McpPolicyError(f"{where} 必须为映射")
+    assert_no_forbidden_transport(cfg, where)
+    if cfg.get("scope") != "plugin":
+        raise McpPolicyError(f"{name} 必须声明 scope: plugin（R32/R36）")
+    if cfg.get("plugin") != expected_plugin:
+        raise McpPolicyError(f"{name} 必须绑定 plugin: {expected_plugin}（R36）")
+    if not name.startswith(f"{expected_plugin}-") or len(name) <= len(expected_plugin) + 1:
+        raise McpPolicyError(f"{name} 服务名必须使用 <plugin-id>-<server> 前缀（R36）")
+    if cfg.get("transport") != "stdio":
+        raise McpPolicyError(f"{name} 必须使用 transport: stdio（R35）")
+    if cfg.get("managed") is not False:
+        raise McpPolicyError(f"{name} 必须声明 managed: false，不得进入全局分发（R32/R57）")
+
+    forbidden = PLUGIN_MCP_FORBIDDEN_KEYS & set(cfg)
+    if forbidden:
+        raise McpPolicyError(f"{name} 禁止字段: {sorted(forbidden)}（R35/R36）")
+    extra = set(cfg) - PLUGIN_MCP_ALLOWED_KEYS
+    if extra:
+        raise McpPolicyError(f"{name} 含非法声明字段: {sorted(extra)}（R36）")
+
+    command = cfg.get("command")
+    if command is not None and (not isinstance(command, str) or not command.strip()):
+        raise McpPolicyError(f"{name} 的 command 必须为非空字符串")
+    args = cfg.get("args")
+    if args is not None and (
+        not isinstance(args, list) or any(not isinstance(item, str) for item in args)
+    ):
+        raise McpPolicyError(f"{name} 的 args 必须为字符串列表")
+    env = cfg.get("env")
+    if env is not None:
+        if not isinstance(env, Mapping):
+            raise McpPolicyError(f"{name} 的 env 必须为映射")
+        for key, value in env.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                raise McpPolicyError(f"{name} 的 env 键值必须为字符串")
+            if SENSITIVE_KEY_PATTERN.search(key) and not SAFE_ENV_VAR_PATTERN.match(value.strip()):
+                raise McpPolicyError(
+                    f"{name}: 环境变量 {key!r} 必须使用 ${{ENV_VAR}} 引用（R36）"
+                )
+
+
+def _validate_plugin_registry_entry(entry: Any, name: str, expected_plugin: str) -> None:
+    if not isinstance(entry, Mapping):
+        raise McpPolicyError(f"registry.yaml 的 {name} 必须为映射")
+    if entry.get("scope") != "plugin" or entry.get("plugin") != expected_plugin:
+        raise McpPolicyError(
+            f"registry.yaml 的 {name} 必须声明 scope: plugin 且 plugin: {expected_plugin}（R32/R36）"
+        )
+    if entry.get("transport", "stdio") != "stdio":
+        raise McpPolicyError(f"registry.yaml 的 {name} 必须使用 stdio（R35）")
+    if "managed" in entry and entry.get("managed") is not False:
+        raise McpPolicyError(f"registry.yaml 的 {name} 必须声明 managed: false（R32/R57）")
+
+
 def validate_mcp_policy(
     manifest_data: Mapping[str, Any],
     registry_data: Mapping[str, Any] | None = None,
@@ -166,6 +231,15 @@ def validate_mcp_policy(
                 f"不得为 context7 生成自定义包装或本地配置: {sorted(wrapper_keys)}（R34）"
             )
 
+    for plugin_mcp_name, expected_plugin in PLUGIN_MCP_PLUGINS.items():
+        if plugin_mcp_name in mcps:
+            _validate_plugin_mcp(
+                plugin_mcp_name,
+                mcps[plugin_mcp_name],
+                expected_plugin,
+                f"agent-map.mcps.{plugin_mcp_name}",
+            )
+
     if registry_data is not None:
         reg_mcp = registry_data.get("mcp") or []
         if not isinstance(reg_mcp, list):
@@ -179,6 +253,22 @@ def validate_mcp_policy(
         assert_no_forbidden_transport(reg_mcp, "registry.mcp")
         if "codegraph" not in reg_names:
             raise McpPolicyError("registry.yaml 必须保留 codegraph 健康断言（R57）")
+        reg_by_name = {
+            str(entry.get("name")): entry
+            for entry in reg_mcp
+            if isinstance(entry, Mapping)
+        }
+        for plugin_mcp_name, expected_plugin in PLUGIN_MCP_PLUGINS.items():
+            in_manifest = plugin_mcp_name in mcps
+            in_registry = plugin_mcp_name in reg_names
+            if in_manifest != in_registry:
+                raise McpPolicyError(
+                    f"agent-map.yaml 与 registry.yaml 的 {plugin_mcp_name} 声明必须成对出现（R32/R57）"
+                )
+            if in_registry:
+                _validate_plugin_registry_entry(
+                    reg_by_name.get(plugin_mcp_name), plugin_mcp_name, expected_plugin
+                )
 
     managed = {
         "codegraph": {
@@ -192,8 +282,8 @@ def validate_mcp_policy(
 
 
 def _filter_managed(mcps: Mapping[str, Any]) -> dict[str, Any]:
-    """context7 永远不进入受控生成集合；其他声明透传供底层渲染函数单测使用。"""
-    return {name: cfg for name, cfg in mcps.items() if name not in OFFICIAL_MCP_NAMES}
+    """context7 与插件级 MCP 永远不进入受控生成集合；其他声明透传供底层渲染函数单测使用。"""
+    return {name: cfg for name, cfg in mcps.items() if name not in NON_MANAGED_MCP_NAMES}
 
 
 def render_grok_toml_block(grok_mcps: Mapping[str, Any]) -> str:
@@ -202,7 +292,7 @@ def render_grok_toml_block(grok_mcps: Mapping[str, Any]) -> str:
     filtered = _filter_managed(grok_mcps)
     assert_no_forbidden_transport(filtered, "grok.mcp")
     for name, cfg in sorted(filtered.items()):
-        if name in OFFICIAL_MCP_NAMES:
+        if name in NON_MANAGED_MCP_NAMES:
             continue
         lines.append(f"[mcp_servers.{name}]")
         transport = str(cfg.get("transport", "stdio"))
@@ -320,8 +410,8 @@ def update_claude_config(
     changed = False
 
     for name, cfg in claude_mcps.items():
-        if name in OFFICIAL_MCP_NAMES:
-            continue  # context7 由官方 Marketplace 管理，绝不生成自定义包装（R34）
+        if name in NON_MANAGED_MCP_NAMES:
+            continue  # context7 官方托管；插件级 MCP 仅声明校验，不进入全局分发（R32/R34/R36）
         emit = cfg.get("emit", "full")
         enabled = False if emit == "disabled" else bool(cfg.get("enabled", True))
         if not enabled:
@@ -492,7 +582,7 @@ def main(argv: list[str] | None = None) -> None:
         if drift_found:
             print("\n发现目标配置漂移（加 --apply 执行写入同步）")
             sys.exit(1 if args.strict else 0)
-        print("\nMCP 声明校验通过，全机 codegraph 配置一致")
+        print("\nMCP 声明校验通过（codegraph 全局管理 / context7 官方托管 / exp-contract-ledger 插件声明校验），全机 codegraph 配置一致")
         sys.exit(0)
     print("\n全机 MCP 编译与分发完成")
     sys.exit(0)

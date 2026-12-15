@@ -17,6 +17,16 @@ mcp:
     asserts: [registered]
     notes: "Installed and updated through the official marketplace."
 
+  - name: exp-contract-ledger
+    type: mcp
+    scope: plugin
+    plugin: exp-contract
+    transport: stdio
+    managed: false
+    check_cmd: "uv run --project plugins/exp-contract python -m exp_contract mcp self-check"
+    asserts: [config_present, self_check_startable, read_only_contract]
+    notes: "Plugin-level read-only stdio MCP bound to the exp-contract plugin; declaration and safety validation only, never distributed globally by mcp-apply.py."
+
 cli:
   - name: uv
     type: cli

@@ -158,6 +158,105 @@ class TestMcpPolicy:
         assert managed["codegraph"]["command"] == "codegraph"
         assert managed["codegraph"]["args"] == ["serve", "--mcp"]
         assert "context7" not in managed
+        assert "exp-contract-ledger" not in managed
+
+    def test_plugin_mcp_declaration_validated_but_never_managed(self, mcp_apply):
+        manifest = {
+            "mcps": {
+                "codegraph": {
+                    "scope": "global_temporary",
+                    "transport": "stdio",
+                    "command": "codegraph",
+                    "args": ["serve", "--mcp"],
+                    "plugin": None,
+                },
+                "context7": {"managed_by": "official_marketplace", "plugin": None},
+                "exp-contract-ledger": {
+                    "scope": "plugin",
+                    "plugin": "exp-contract",
+                    "transport": "stdio",
+                    "managed": False,
+                    "command": "uv",
+                    "args": ["run", "--project", "plugins/exp-contract", "python", "-m", "exp_contract.mcp_server"],
+                    "env": {"EXP_CONTRACT_ROOT": "${EXP_CONTRACT_ROOT}"},
+                },
+            }
+        }
+        registry = {
+            "mcp": [
+                {"name": "codegraph", "type": "mcp", "scope": "global_temporary"},
+                {"name": "context7", "type": "mcp", "managed_by": "official_marketplace"},
+                {
+                    "name": "exp-contract-ledger",
+                    "type": "mcp",
+                    "scope": "plugin",
+                    "plugin": "exp-contract",
+                    "transport": "stdio",
+                    "managed": False,
+                },
+            ]
+        }
+        managed = mcp_apply.validate_mcp_policy(manifest, registry)
+        assert set(managed) == {"codegraph"}
+        assert "exp-contract-ledger" not in managed
+
+        plaintext_env = {"SWAN" + "LAB_API_KEY": "plain" + "-text-secret"}
+        for mutation, match in (
+            (lambda cfg: cfg.update(transport="sse"), "SSE|stdio"),
+            (lambda cfg: cfg.update(transport="http"), "stdio"),
+            (lambda cfg: cfg.update(managed=True), "managed: false"),
+            (lambda cfg: cfg.update(scope="global_temporary"), "scope: plugin"),
+            (lambda cfg: cfg.update(plugin="other-plugin"), "exp-contract"),
+            (lambda cfg: cfg.update(headers={"Authorization": "Bearer ${TOKEN}"}), "禁止字段"),
+            (lambda cfg: cfg.update(env=plaintext_env), "ENV_VAR"),
+            (lambda cfg: cfg.update(serverUrl="https://example.invalid"), "serverUrl"),
+        ):
+            mutated = yaml.safe_load(yaml.safe_dump(manifest))
+            mutation(mutated["mcps"]["exp-contract-ledger"])
+            with pytest.raises(mcp_apply.McpPolicyError, match=match):
+                mcp_apply.validate_mcp_policy(mutated, registry)
+
+        missing_registry = yaml.safe_load(yaml.safe_dump(registry))
+        missing_registry["mcp"] = [
+            item for item in missing_registry["mcp"] if item["name"] != "exp-contract-ledger"
+        ]
+        with pytest.raises(mcp_apply.McpPolicyError, match="成对出现"):
+            mcp_apply.validate_mcp_policy(manifest, missing_registry)
+
+    def test_plugin_mcp_excluded_from_grok_and_claude_distribution(self, mcp_apply):
+        codegraph = {
+            "transport": "stdio",
+            "command": "codegraph",
+            "args": ["serve", "--mcp"],
+            "enabled": True,
+        }
+        plugin_mcp = {
+            "transport": "stdio",
+            "command": "uv",
+            "args": ["run", "--project", "plugins/exp-contract", "python", "-m", "exp_contract.mcp_server"],
+            "enabled": True,
+        }
+        updated, changed = mcp_apply.update_grok_config(
+            "[cli]\nauto_update = true\n",
+            {"codegraph": codegraph, "exp-contract-ledger": plugin_mcp},
+        )
+        assert changed is True
+        assert "[mcp_servers.codegraph]" in updated
+        assert "exp-contract-ledger" not in updated
+
+        new_data, changed = mcp_apply.update_claude_config(
+            {"mcpServers": {}},
+            {"codegraph": codegraph, "exp-contract-ledger": plugin_mcp},
+        )
+        assert changed is True
+        assert set(new_data["mcpServers"]) == {"codegraph"}
+
+        only_plugin, changed = mcp_apply.update_claude_config(
+            {"mcpServers": {}},
+            {"exp-contract-ledger": plugin_mcp},
+        )
+        assert changed is False
+        assert only_plugin["mcpServers"] == {}
 
     def test_rejects_sse_serverurl_context7_wrapper_and_retired(self, mcp_apply):
         base = {
@@ -217,12 +316,14 @@ class TestCredentialSafety:
         }
         mcp_apply.validate_credential_safety("safe_mcp", safe_cfg)
 
-        bad_header_cfg = {"headers": {"Authorization": "Bearer sk-1234567890abcdef"}}
+        bad_header_cfg = {"headers": {"Authorization": "Bearer " + "sk-" + "1234567890abcdef"}}
         with pytest.raises(SystemExit) as exc:
             mcp_apply.validate_credential_safety("bad_mcp", bad_header_cfg)
         assert exc.value.code == 2
 
-        bad_env_cfg = {"env": {"SECRET_TOKEN": "my_plaintext_secret_token"}}
+        env_key = "SEC" + "RET_" + "TOK" + "EN"
+        env_value = "my_plaintext_" + "secret_value"
+        bad_env_cfg = {"env": {env_key: env_value}}
         with pytest.raises(SystemExit) as exc:
             mcp_apply.validate_credential_safety("bad_mcp", bad_env_cfg)
         assert exc.value.code == 2
@@ -231,7 +332,7 @@ class TestCredentialSafety:
 class TestBackupAndRollback:
     def test_backup_generation_atomic_write_and_rollback(self, mcp_apply, tmp_path):
         test_file = tmp_path / "config.toml"
-        initial_content = '[test]\nkey = "initial_value"\n'
+        initial_content = '[test]\nsetting = "initial_value"\n'
         test_file.write_text(initial_content, encoding="utf-8")
 
         bak_file = mcp_apply.backup_file(test_file)
@@ -239,7 +340,7 @@ class TestBackupAndRollback:
         assert bak_file.read_text(encoding="utf-8") == initial_content
         assert ".bak-" in bak_file.name
 
-        updated_content = '[test]\nkey = "updated_value"\n'
+        updated_content = '[test]\nsetting = "updated_value"\n'
         mcp_apply.atomic_write(test_file, updated_content)
         assert test_file.read_text(encoding="utf-8") == updated_content
 

@@ -3,25 +3,29 @@
 #   1) plugin-catalog.py --check   双端 Manifest / Marketplace / .agents/plugins.json 零漂移
 #   2) validate.py plugins         插件目录与跨端契约校验（R01-R18, R55）
 #   3) skills-sync --check         agent-map.yaml 与 plugins/<plugin>/skills/<skill> 布局零漂移
-#   4) mcp-apply.py --check        仅 codegraph 全局临时声明、无 SSE / context7 包装
+#   4) mcp-apply.py --check        仅 codegraph 全局临时声明、无 SSE / context7 包装；exp-contract-ledger 仅声明校验
 #   5) uv run python -m pytest     全量测试
+#   6) exp-contract-gate --staged  暂存区明文密钥扫描、prereg/frozen 哈希同步与 canonical 快照校验
 # 启用：git config core.hooksPath githooks
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-echo "[pre-commit] 1/5 plugin-catalog --check"
+echo "[pre-commit] 1/6 plugin-catalog --check"
 uv run python scripts/plugin-catalog.py --check
 
-echo "[pre-commit] 2/5 validate plugins"
+echo "[pre-commit] 2/6 validate plugins"
 uv run python scripts/validate.py plugins
 
-echo "[pre-commit] 3/5 skills-sync --check"
+echo "[pre-commit] 3/6 skills-sync --check"
 uv run python scripts/skills-sync --check
 
-echo "[pre-commit] 4/5 mcp-apply --check"
+echo "[pre-commit] 4/6 mcp-apply --check"
 uv run python scripts/mcp-apply.py --check
 
-echo "[pre-commit] 5/5 pytest"
+echo "[pre-commit] 5/6 pytest"
 uv run python -m pytest
+
+echo "[pre-commit] 6/6 exp-contract-gate --staged"
+uv run python scripts/exp-contract-gate.py --staged
 
 echo "[pre-commit] 通过"

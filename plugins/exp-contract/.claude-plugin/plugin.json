@@ -1,0 +1,10 @@
+{
+  "name": "exp-contract",
+  "version": "0.1.0",
+  "description": "科研实验契约与跨机治理插件：预注册冻结、运行台账、权威快照与经人工审批的 SwanLab 离线同步。",
+  "author": {
+    "name": "x-dc"
+  },
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": "./mcp_config.json"
+}

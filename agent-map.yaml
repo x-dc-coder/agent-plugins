@@ -66,6 +66,16 @@ plugins:
       - "使用 wp-formatter 检查并修复当前 docx 文档格式。"
     skills: [wp-formatter]
 
+  exp-contract:
+    visibility: private
+    version: "0.1.0"
+    category: standalone
+    lifecycle: incubating
+    description: "科研实验契约与跨机治理插件：预注册冻结、运行台账、权威快照与经人工审批的 SwanLab 离线同步。"
+    author:
+      name: x-dc
+    skills: [exp-contract, swanlab-sync]
+
 retired:
   - thesis-writing
   - thesis-ref-check
@@ -110,3 +120,13 @@ mcps:
   context7:
     managed_by: official_marketplace
     plugin: null
+
+  exp-contract-ledger:
+    scope: plugin
+    plugin: exp-contract
+    transport: stdio
+    managed: false
+    command: "uv"
+    args: ["run", "--project", "plugins/exp-contract", "python", "-m", "exp_contract.mcp_server"]
+    env:
+      EXP_CONTRACT_ROOT: "${EXP_CONTRACT_ROOT}"

@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "exp-contract-ledger": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--project",
+        "${CLAUDE_PLUGIN_ROOT}",
+        "python",
+        "-m",
+        "exp_contract.mcp_server"
+      ],
+      "env": {
+        "EXP_CONTRACT_ROOT": "${EXP_CONTRACT_ROOT}"
+      }
+    }
+  }
+}

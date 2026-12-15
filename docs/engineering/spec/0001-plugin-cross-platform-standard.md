@@ -21,7 +21,7 @@ Lean v2 的**核心基线不变量**为 **4 个核心插件、5 个核心技能�
 | `plugins/agent-infra/` | `private` | `agent-infra` | 1 | Agent 基础设施管理 |
 | `plugins/task-hub/` | `private` | `task-hub` | 1 | 个人任务中心与跨会话任务管理 |
 
-> **当前快照（2026-12-15）**：`agent-map.yaml` 在核心基线之外登记了 2 个私有独立孵化插件（`category: standalone`、`lifecycle: incubating`）：`grok-dispatch`（技能 `grok-dispatch`）与 `wp-formatter`（技能 `wp-formatter`）。全仓当前为 **6 个插件 / 7 个活跃技能**（4 个核心插件 / 5 个核心技能 + 2 个独立孵化插件 / 2 个技能）；核心基线、退役集合与公开导出集合（仅 `diagram-drawing`）保持不变。
+> **当前快照（2026-12-15）**：`agent-map.yaml` 在核心基线之外登记了 3 个私有独立孵化插件（`category: standalone`、`lifecycle: incubating`）：`grok-dispatch`（技能 `grok-dispatch`）、`wp-formatter`（技能 `wp-formatter`）与 `exp-contract`（技能 `exp-contract`、`swanlab-sync`）。全仓当前为 **7 个插件 / 9 个活跃技能**（4 个核心插件 / 5 个核心技能 + 3 个独立孵化插件 / 4 个技能）；核心基线、退役集合与公开导出集合（仅 `diagram-drawing`）保持不变。
 
 核心基线之外，允许在 `agent-map.yaml` 的 `plugins:` 中声明额外的独立/孵化插件。每个插件可声明 `lifecycle` 字段，缺省为 `active`：
 
@@ -379,14 +379,15 @@ Claude Code `hooks/hooks.json` 调用 `hooks/adapters/claude.mjs`。阻断使用
 
 ### 六、MCP 与 CLI 策略
 
-### 6.1 保留的 2 个 MCP
+### 6.1 保留的 3 个 MCP
 
 | MCP | 管理方式 | 约束 |
 |---|---|---|
 | `codegraph` | 暂时保留在全局声明式配置 `mcp-apply.py` | `stdio`；命令固定为 `codegraph serve --mcp`；未来由技能或插件挂载 |
 | `context7` | 官方 Marketplace 插件 | 不创建自定义包装、不复制实现、不写入自定义插件 Manifest |
+| `exp-contract-ledger` | `exp-contract` 插件级只读 MCP | `scope: plugin`、`plugin: exp-contract`、`transport: stdio`、`managed: false`；仅做声明与安全性校验，不进入 `mcp-apply.py` 的 Grok/Claude 全局配置分发集合 |
 
-**规则 R32：MCP 数量冻结。** 当前只保留 `codegraph` 与 `context7`。`keenable`、`vision`、`browser`、`zai-web-search`、`zai-vision`、会话级 `github` 与 `tasks` 全部退役，不得写入事实源、生成配置或更新监控清单。
+**规则 R32：MCP 数量冻结。** 当前只保留 `codegraph`、`context7` 与 `exp-contract-ledger`。`exp-contract-ledger` 为 `exp-contract` 插件级只读 stdio MCP，仅做声明与安全性校验，不进入全机受控分发。`keenable`、`vision`、`browser`、`zai-web-search`、`zai-vision`、会话级 `github` 与 `tasks` 全部退役，不得写入事实源、生成配置或更新监控清单。
 
 **规则 R33：`codegraph` 暂缓插件化。** `codegraph` 在 `agent-map.yaml` 中标记为全局临时保留，不绑定当前 4 个核心插件及独立/孵化插件。未来挂载时必须同时更新事实源、`mcp-apply.py`、插件级配置与健康检查。
 
@@ -495,7 +496,7 @@ uv run python scripts/skill-update-check.py --no-network
 - 1 个技能：`diagram`。
 - 4 个辅助目录：`diagram-er`、`diagram-module`、`diagram-sequence`、`diagram-usecase`。
 
-**规则 R47：公开集合动态聚合。** `export-public.py` 按 `agent-map.yaml` 中所有 `visibility: public`（且 `lifecycle: active`）的插件动态聚合导出到同一公开市场仓库（当前默认公开插件为 `diagram-drawing`）；全部 `visibility: private` 插件（含 `incubating` / `retiring` 独立插件）及全部 27 个退役技能不得进入公开树。
+**规则 R47：公开集合动态聚合。** `export-public.py` 按 `agent-map.yaml` 中所有 `visibility: public`（且 `lifecycle: active`）的插件动态聚合导出到同一公开市场仓库（当前默认公开插件为 `diagram-drawing`）；全部 `visibility: private` 插件（当前 6 个：3 个核心私有插件 + 3 个独立孵化插件，含 `incubating` / `retiring`）及全部 27 个退役技能不得进入公开树。
 
 **规则 R48：公开 Marketplace 过滤。** 公开仓库的 `.claude-plugin/marketplace.json` 仅包含已导出的 `visibility: public` 插件条目，每个条目 `source` 保持 `./plugins/<name>`，`strict` 保持 `true`。不得复制私有根市场清单。
 
@@ -532,7 +533,7 @@ uv run python scripts/export-public.py --output .dist/public --commit <approved-
 
 **规则 R56：生成范围固定。** `plugin-catalog.py` 按 `agent-map.yaml` 为全部已登记插件生成 Antigravity Manifest、Claude Code Manifest、私有根 Marketplace 与 `.agents/plugins.json`。`--check` 逐字节比较，`--apply` 只写生成物。
 
-**规则 R57：MCP 与 CLI 配置生成。** `mcp-apply.py` 保留 `codegraph` 的全局临时配置，不为 `context7` 生成自定义包装。`registry.yaml` 与 `doctor` 覆盖且仅覆盖 10 个保留 CLI。
+**规则 R57：MCP 与 CLI 配置生成。** `mcp-apply.py` 保留 `codegraph` 的全局临时配置，校验但不分发 `exp-contract-ledger` 插件级只读 stdio 声明，不为 `context7` 生成自定义包装。`registry.yaml` 与 `doctor` 覆盖且仅覆盖 10 个保留 CLI。
 
 ### 9.2 标准验收命令
 
@@ -545,8 +546,11 @@ uv run python scripts/assets-doctor --check --offline
 uv run python scripts/doctor --check --format json
 uv run python scripts/skill-update-check.py --no-network
 uv run python scripts/export-public.py --check
+uv run python scripts/exp-contract-gate.py --staged
 uv run pytest
 ```
+
+`githooks/pre-commit` 执行 6 步门禁：`plugin-catalog.py --check`、`validate.py plugins`、`skills-sync --check`、`mcp-apply.py --check`、`pytest` 与 `exp-contract-gate.py --staged`（暂存区明文密钥扫描、`prereg`/`prereg.frozen.json` 哈希同步与 `canonical` 快照校验；无相关文件时明确跳过）。
 
 **规则 R58：全绿后交付。** 上述命令全部通过，全部已登记插件（至少包含 4 个核心插件）在 Claude Code 与 Antigravity 中完成真实发现和加载，4 个通用 Hook 事件完成双端验证，公开导出完成隔离验证后，才算完成插件化迁移。
 
@@ -577,9 +581,10 @@ uv run pytest
 
 ### 10.3 MCP、CLI 与更新聚合
 
-- [ ] 仅保留 `codegraph` 与 `context7` 两个 MCP。
+- [ ] 仅保留 `codegraph`、`context7` 与 `exp-contract-ledger` 三个 MCP。
 - [ ] `codegraph` 暂由 `mcp-apply.py` 全局声明式管理。
 - [ ] `context7` 由官方 Marketplace 插件管理。
+- [ ] `exp-contract-ledger` 为 `exp-contract` 插件级只读 stdio MCP，仅做声明与安全性校验，不进入全局分发。
 - [ ] 插件级 MCP 无 SSE，秘密仅使用 `${ENV_VAR}`，服务名使用 `<plugin-id>-<server>`。
 - [ ] `registry.yaml` 与 `doctor` 精确覆盖 10 个保留 CLI。
 - [ ] 更新聚合器覆盖五类来源，使用 `state.json`，支持 `--only-changed` Markdown/JSON。

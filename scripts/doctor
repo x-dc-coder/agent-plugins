@@ -41,7 +41,7 @@ EXPECTED_CLIS = (
     "codex",
     "claude",
 )
-EXPECTED_MCPS = {"codegraph", "context7"}
+EXPECTED_MCPS = {"codegraph", "context7", "exp-contract-ledger"}
 RETIRED_CLIS = {
     "keenable",
     "lark-cli",

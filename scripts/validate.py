@@ -13,7 +13,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 from urllib.parse import unquote, urlsplit
 
 import yaml
@@ -60,6 +60,12 @@ RETIRED_SKILLS = {
     "wsl-windows-bridge", "proxy-ops", "cloudreve-storage", "dc-skill-creator",
 }
 RETIRED_DIAGRAM_DIRS = {"diagram-ers", "diagram-draft", "drawio-xml"}
+ALLOWED_MCP_NAMES = {"codegraph", "context7", "exp-contract-ledger"}
+PLUGIN_MCP_BINDINGS = {"exp-contract-ledger": "exp-contract"}
+PLUGIN_MCP_ALLOWED_KEYS = {"scope", "plugin", "transport", "managed", "command", "args", "env"}
+PLUGIN_MCP_FORBIDDEN_KEYS = {"headers", "url", "serverUrl", "type"}
+SENSITIVE_ENV_KEY_PATTERN = re.compile(r"(?i)(key|secret|token|password|auth|credential|api_key|access_token)")
+SAFE_ENV_VAR_PATTERN = re.compile(r"^(Bearer\s+)?\$\{[A-Za-z0-9_]+\}$")
 FRONTMATTER_FIELDS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
 FORBIDDEN_PATHS = {
     "/home/": "个人 /home 路径",
@@ -323,6 +329,172 @@ def _check_registration(root: Path, agent_map: dict[str, Any], issues: list[dict
             issues.append({"rule": rule, "level": "E", "message": f"{relative} 不是确定性生成格式，请运行 plugin-catalog.py --apply"})
 
 
+def _mcp_transport_issues(node: Any, where: str, issues: list[dict[str, str]]) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            key_l = str(key).lower()
+            if key_l == "serverurl":
+                issues.append({"rule": "R35", "level": "E", "message": f"{where}: 禁止使用 serverUrl 字段（R35）"})
+            if key_l in ("type", "transport") and isinstance(value, str) and value.lower() == "sse":
+                issues.append({"rule": "R35", "level": "E", "message": f"{where}: 禁止使用 SSE 传输（R35）"})
+            if isinstance(value, str) and "/sse" in value.lower():
+                issues.append({"rule": "R35", "level": "E", "message": f"{where}: 禁止使用 /sse 端点（R35）"})
+            _mcp_transport_issues(value, f"{where}.{key}", issues)
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            _mcp_transport_issues(item, f"{where}[{index}]", issues)
+    elif isinstance(node, str) and "/sse" in node.lower():
+        issues.append({"rule": "R35", "level": "E", "message": f"{where}: 禁止使用 /sse 端点（R35）"})
+
+
+def _check_plugin_mcp_declaration(
+    name: str, cfg: Any, expected_plugin: str, where: str, issues: list[dict[str, str]]
+) -> None:
+    def add(rule: str, message: str) -> None:
+        issues.append({"rule": rule, "level": "E", "message": f"{where}: {message}"})
+
+    if not isinstance(cfg, Mapping):
+        add("R32", f"{name} 声明必须为映射")
+        return
+    if cfg.get("scope") != "plugin":
+        add("R32", f"{name} 必须声明 scope: plugin")
+    if cfg.get("plugin") != expected_plugin:
+        add("R36", f"{name} 必须绑定 plugin: {expected_plugin}")
+    if not name.startswith(f"{expected_plugin}-") or len(name) <= len(expected_plugin) + 1:
+        add("R36", f"{name} 服务名必须使用 <plugin-id>-<server> 前缀")
+    if cfg.get("transport") != "stdio":
+        add("R35", f"{name} 必须使用 transport: stdio")
+    if cfg.get("managed") is not False:
+        add("R32", f"{name} 必须声明 managed: false，不得进入全局分发")
+    forbidden = PLUGIN_MCP_FORBIDDEN_KEYS & set(cfg)
+    if forbidden:
+        add("R35", f"{name} 禁止字段: {sorted(forbidden)}")
+    extra = set(cfg) - PLUGIN_MCP_ALLOWED_KEYS
+    if extra:
+        add("R36", f"{name} 含非法声明字段: {sorted(extra)}")
+    command = cfg.get("command")
+    if command is not None and (not isinstance(command, str) or not command.strip()):
+        add("R36", f"{name} 的 command 必须为非空字符串")
+    args = cfg.get("args")
+    if args is not None and (not isinstance(args, list) or any(not isinstance(item, str) for item in args)):
+        add("R36", f"{name} 的 args 必须为字符串列表")
+    env = cfg.get("env")
+    if env is not None:
+        if not isinstance(env, Mapping):
+            add("R36", f"{name} 的 env 必须为映射")
+        else:
+            for key, value in env.items():
+                if not isinstance(key, str) or not isinstance(value, str):
+                    add("R36", f"{name} 的 env 键值必须为字符串")
+                elif SENSITIVE_ENV_KEY_PATTERN.search(key) and not SAFE_ENV_VAR_PATTERN.match(value.strip()):
+                    add("R36", f"{name} 的环境变量 {key!r} 必须使用 ${{ENV_VAR}} 引用")
+
+
+def _check_mcp_declarations(root: Path, agent_map: dict[str, Any], issues: list[dict[str, str]]) -> None:
+    """校验 agent-map.yaml / registry.yaml / 插件 mcp_config.json 的 MCP 声明（R32/R35/R36/R57）。"""
+    mcps = agent_map.get("mcps")
+    if not isinstance(mcps, Mapping):
+        issues.append({"rule": "R32", "level": "E", "message": "agent-map.yaml 缺少 mcps 映射"})
+        return
+    unknown = sorted(set(mcps) - ALLOWED_MCP_NAMES)
+    if unknown:
+        issues.append({"rule": "R32", "level": "E", "message": f"agent-map.yaml 含未保留 MCP: {unknown}（R32）"})
+    _mcp_transport_issues(dict(mcps), "agent-map.mcps", issues)
+    for name, expected_plugin in PLUGIN_MCP_BINDINGS.items():
+        if name in mcps:
+            _check_plugin_mcp_declaration(
+                name, mcps[name], expected_plugin, f"agent-map.mcps.{name}", issues
+            )
+
+    registry_path = root / "registry.yaml"
+    if registry_path.is_file():
+        try:
+            registry = yaml.safe_load(registry_path.read_text(encoding="utf-8")) or {}
+        except (OSError, UnicodeError, yaml.YAMLError) as exc:
+            issues.append({"rule": "R32", "level": "E", "message": f"registry.yaml 无法读取: {exc}"})
+            registry = None
+        if isinstance(registry, dict):
+            reg_mcp = registry.get("mcp")
+            if reg_mcp is not None and not isinstance(reg_mcp, list):
+                issues.append({"rule": "R32", "level": "E", "message": "registry.yaml 的 mcp 必须为列表"})
+            elif isinstance(reg_mcp, list):
+                reg_names = [str(entry.get("name")) for entry in reg_mcp if isinstance(entry, dict)]
+                bad = sorted(set(reg_names) - ALLOWED_MCP_NAMES)
+                if bad:
+                    issues.append({"rule": "R32", "level": "E", "message": f"registry.yaml 含未保留 MCP: {bad}（R32）"})
+                if len(reg_names) != len(set(reg_names)):
+                    issues.append({"rule": "R32", "level": "E", "message": "registry.yaml 的 mcp 存在重复条目"})
+                _mcp_transport_issues(reg_mcp, "registry.mcp", issues)
+                for name, expected_plugin in PLUGIN_MCP_BINDINGS.items():
+                    in_manifest = name in mcps
+                    in_registry = name in reg_names
+                    if in_manifest != in_registry:
+                        issues.append({
+                            "rule": "R32", "level": "E",
+                            "message": f"agent-map.yaml 与 registry.yaml 的 {name} 声明必须成对出现（R32/R57）",
+                        })
+                    if in_registry:
+                        entry = next(
+                            (item for item in reg_mcp if isinstance(item, dict) and item.get("name") == name),
+                            None,
+                        )
+                        if not isinstance(entry, dict):
+                            issues.append({"rule": "R32", "level": "E", "message": f"registry.yaml 的 {name} 必须为映射"})
+                        else:
+                            if entry.get("scope") != "plugin" or entry.get("plugin") != expected_plugin:
+                                issues.append({
+                                    "rule": "R32", "level": "E",
+                                    "message": f"registry.yaml 的 {name} 必须声明 scope: plugin 且 plugin: {expected_plugin}（R32/R36）",
+                                })
+                            if entry.get("transport", "stdio") != "stdio":
+                                issues.append({"rule": "R35", "level": "E", "message": f"registry.yaml 的 {name} 必须为 stdio"})
+                            if "managed" in entry and entry.get("managed") is not False:
+                                issues.append({"rule": "R32", "level": "E", "message": f"registry.yaml 的 {name} 必须声明 managed: false"})
+
+    for name, expected_plugin in PLUGIN_MCP_BINDINGS.items():
+        if name not in mcps:
+            continue
+        cfg_path = root / "plugins" / expected_plugin / "mcp_config.json"
+        if not cfg_path.is_file():
+            continue
+        relative = cfg_path.relative_to(root).as_posix()
+        try:
+            cfg_data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            issues.append({"rule": "R35", "level": "E", "message": f"{relative} 无法解析: {exc}"})
+            continue
+        _mcp_transport_issues(cfg_data, relative, issues)
+        if isinstance(cfg_data, dict) and isinstance(cfg_data.get("mcpServers"), dict):
+            servers = cfg_data["mcpServers"]
+            if name not in servers:
+                issues.append({"rule": "R32", "level": "E", "message": f"{relative} 缺少服务声明: {name}"})
+            for server_name, server_cfg in servers.items():
+                if not str(server_name).startswith(f"{expected_plugin}-"):
+                    issues.append({
+                        "rule": "R36", "level": "E",
+                        "message": f"{relative} 服务名 {server_name!r} 必须使用 <plugin-id>-<server> 前缀",
+                    })
+                if isinstance(server_cfg, dict):
+                    forbidden = {"headers"} & set(server_cfg)
+                    if forbidden:
+                        issues.append({
+                            "rule": "R36", "level": "E",
+                            "message": f"{relative} 服务 {server_name!r} 禁止认证 headers（R36）",
+                        })
+                    env = server_cfg.get("env")
+                    if isinstance(env, dict):
+                        for key, value in env.items():
+                            if (
+                                isinstance(value, str)
+                                and SENSITIVE_ENV_KEY_PATTERN.search(str(key))
+                                and not SAFE_ENV_VAR_PATTERN.match(value.strip())
+                            ):
+                                issues.append({
+                                    "rule": "R36", "level": "E",
+                                    "message": f"{relative} 服务 {server_name!r} 环境变量 {key!r} 必须使用 ${{ENV_VAR}} 引用",
+                                })
+
+
 def validate_plugins(root: Path = ROOT) -> list[dict[str, str]]:
     """Return all contract violations without modifying the repository."""
     root = root.resolve()
@@ -352,6 +524,7 @@ def validate_plugins(root: Path = ROOT) -> list[dict[str, str]]:
             "rule": "R01", "level": "E",
             "message": f"agent-map.yaml 声明的插件目录缺失: plugins/{name}",
         })
+    _check_mcp_declarations(root, agent_map, issues)
 
     retired = agent_map.get("retired")
     if not isinstance(retired, list) or len(retired) != 27 or set(retired) != RETIRED_SKILLS:

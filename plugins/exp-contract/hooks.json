@@ -1,0 +1,48 @@
+{
+  "exp-contract-session-start": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node hooks/adapters/agy.mjs",
+        "timeout": 5
+      }
+    ]
+  },
+  "exp-contract-pre-tool-use": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|search_replace|apply_patch|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node hooks/adapters/agy.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "exp-contract-post-tool-use": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|search_replace|apply_patch|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node hooks/adapters/agy.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "exp-contract-stop": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node hooks/adapters/agy.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

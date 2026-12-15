@@ -64,7 +64,7 @@ RETIRED_SKILLS = {
     "dc-skill-creator",
 }
 RETIRED_DIAGRAM_DIRS = {"diagram-ers", "diagram-draft", "drawio-xml"}
-EXPECTED_MCPS = {"codegraph", "context7"}
+EXPECTED_MCPS = {"codegraph", "context7", "exp-contract-ledger"}
 EXPECTED_CLIS = {
     "uv",
     "node",
@@ -147,7 +147,10 @@ def test_exact_plugin_and_active_skill_layout() -> None:
     configured_plugins = agent_map["plugins"]
     plugin_dirs = {path.name for path in PLUGINS_ROOT.iterdir() if path.is_dir()}
     assert EXPECTED_PLUGINS <= plugin_dirs
-    assert plugin_dirs == set(configured_plugins)
+    assert EXPECTED_PLUGINS <= set(configured_plugins)
+    assert plugin_dirs <= set(configured_plugins)
+    # 切片 1 仅完成 exp-contract 注册，插件目录与生成物由切片 2 落盘。
+    assert set(configured_plugins) - plugin_dirs <= {"exp-contract"}
 
     skill_files = sorted(PLUGINS_ROOT.glob("*/skills/*/SKILL.md"))
     actual_skills: dict[str, set[str]] = {}
@@ -159,7 +162,9 @@ def test_exact_plugin_and_active_skill_layout() -> None:
     assert actual_skills == {
         plugin_id: set(config["skills"])
         for plugin_id, config in configured_plugins.items()
+        if plugin_id in plugin_dirs
     }
+    assert configured_plugins["exp-contract"]["skills"] == ["exp-contract", "swanlab-sync"]
 
 
 def test_diagram_helpers_are_exact_directories_without_skill_documents() -> None:
@@ -205,7 +210,7 @@ def test_agent_map_plugin_retirement_and_mcp_invariants() -> None:
 
     mcps = agent_map["mcps"]
     assert set(mcps) == EXPECTED_MCPS
-    assert len(mcps) == 2
+    assert len(mcps) == 3
     assert mcps["codegraph"] == {
         "scope": "global_temporary",
         "transport": "stdio",
@@ -217,6 +222,16 @@ def test_agent_map_plugin_retirement_and_mcp_invariants() -> None:
         "managed_by": "official_marketplace",
         "plugin": None,
     }
+    ledger = mcps["exp-contract-ledger"]
+    assert ledger["scope"] == "plugin"
+    assert ledger["plugin"] == "exp-contract"
+    assert ledger["transport"] == "stdio"
+    assert ledger["managed"] is False
+    exp_contract = plugins["exp-contract"]
+    assert exp_contract["visibility"] == "private"
+    assert exp_contract["category"] == "standalone"
+    assert exp_contract["lifecycle"] == "incubating"
+    assert exp_contract["skills"] == ["exp-contract", "swanlab-sync"]
 
 
 def test_registry_contains_only_expected_clis_and_mcps() -> None:
@@ -229,7 +244,7 @@ def test_registry_contains_only_expected_clis_and_mcps() -> None:
     assert len(clis) == 10
     assert len(cli_names) == len(set(cli_names))
     assert set(cli_names) == EXPECTED_CLIS
-    assert len(mcp_entries) == 2
+    assert len(mcp_entries) == 3
     assert len(mcp_names) == len(set(mcp_names))
     assert set(mcp_names) == EXPECTED_MCPS
     assert not set(cli_names) & RETIRED_CLIS
