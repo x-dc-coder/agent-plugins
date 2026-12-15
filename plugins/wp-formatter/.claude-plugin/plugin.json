@@ -1,0 +1,9 @@
+{
+  "name": "wp-formatter",
+  "version": "0.2.0",
+  "description": "独立发行的 docx 格式检查、事务、模板提取、视觉验收与 L3 沙箱完整工具包。",
+  "author": {
+    "name": "x-dc"
+  },
+  "repository": "https://github.com/x-dc-coder/Words-Production.git"
+}

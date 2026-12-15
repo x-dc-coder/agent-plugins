@@ -1,0 +1,14 @@
+{
+  "description": "独立发行的 docx 格式检查、事务、模板提取、视觉验收与 L3 沙箱完整工具包。",
+  "suggestedPrompts": [
+    "运行 wp-formatter env-check 检查独立运行环境。",
+    "使用 wp-formatter 检查并修复当前 docx 文档格式。"
+  ],
+  "displayName": "Words-Production Formatter",
+  "version": "0.2.0",
+  "author": {
+    "name": "x-dc"
+  },
+  "repository": "https://github.com/x-dc-coder/Words-Production.git",
+  "name": "wp-formatter"
+}

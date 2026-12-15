@@ -1,0 +1,12 @@
+[project]
+name = "wp-formatter-runtime"
+version = "0.2.0"
+description = "ResearchWrite-Studio 本地 wp-formatter 插件隔离运行时"
+requires-python = ">=3.12"
+dependencies = ["wp-formatter", "pywin32>=311; sys_platform == 'win32'"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+wp-formatter = { path = "../vendor/wp_formatter-0.2.0-py3-none-any.whl" }

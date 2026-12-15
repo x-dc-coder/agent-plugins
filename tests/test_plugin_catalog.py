@@ -59,10 +59,12 @@ def test_antigravity_manifests_use_strict_ten_field_whitelist(synthetic_root: Pa
     antigravity_paths = [path for path in outputs if path.name == "plugin.json" and path.parent.name != ".claude-plugin"]
     assert len(antigravity_paths) == len(agent_map["plugins"])
     base_fields = {"name", "description", "version", "author"}
+    optional_fields = set(catalog.ANTIGRAVITY_FIELDS) - base_fields
     for path in antigravity_paths:
         manifest = json.loads(path.read_bytes())
         assert set(manifest) <= set(catalog.ANTIGRAVITY_FIELDS)
-        expected = base_fields | ({"homepage", "repository"} if path.parent.name == "diagram-drawing" else set())
+        plugin_cfg = agent_map["plugins"][path.parent.name]
+        expected = base_fields | (optional_fields & set(plugin_cfg))
         assert set(manifest) == expected
         assert manifest["name"] == path.parent.name
 
