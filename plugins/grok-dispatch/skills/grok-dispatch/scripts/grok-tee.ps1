@@ -30,7 +30,15 @@ begin {
     if (Test-Path -LiteralPath $statusPath) {
         try {
             $prev = Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json
-            if ($prev -and $prev.started_at) { $existingStartedAt = [string]$prev.started_at }
+            if ($prev -and $prev.started_at) {
+                if ($prev.started_at -is [DateTime]) {
+                    $existingStartedAt = ([DateTime]$prev.started_at).ToUniversalTime().ToString('o')
+                } elseif ($prev.started_at -is [DateTimeOffset]) {
+                    $existingStartedAt = ([DateTimeOffset]$prev.started_at).UtcDateTime.ToString('o')
+                } else {
+                    $existingStartedAt = ([DateTimeOffset]::Parse([string]$prev.started_at)).UtcDateTime.ToString('o')
+                }
+            }
             if ($ChildPid -le 0 -and $prev -and $prev.pid) { $ChildPid = [int]$prev.pid }
         } catch {}
     }

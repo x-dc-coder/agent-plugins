@@ -118,3 +118,16 @@ def test_invoke_grok_dry_run_exits_zero(tmp_path: Path) -> None:
     )
     assert res.returncode == 0, res.stderr
     assert "[invoke-grok] DRY-RUN" in res.stdout
+
+
+def test_utc_timestamp_idle_sec_no_timezone_shift(tmp_path: Path) -> None:
+    jsonl = tmp_path / "case-tz.jsonl"
+    tee = SCRIPTS_DIR / "grok-tee.ps1"
+    init_line = json.dumps({"type": "system", "subtype": "init", "session_id": "s-tz", "model": "m-tz"})
+    res = _run_pwsh(f"'{init_line}' | & \"{tee}\" -JsonlPath \"{jsonl}\"")
+    assert res.returncode == 0, res.stderr
+
+    row = _check_status(tmp_path, "case-tz")
+    assert row["State"] == "RUNNING"
+    assert 0 <= row["IdleSec"] < 30
+

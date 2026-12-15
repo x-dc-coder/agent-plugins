@@ -775,8 +775,6 @@ if ($resolvedRealBin) {
     }
 
     $stderrPath = "$JsonlPath.stderr.log"
-    $stderrWriter = [System.IO.StreamWriter]::new($stderrPath, $false, $utf8NoBom)
-    $stderrWriter.AutoFlush = $true
 
     $proc = [System.Diagnostics.Process]::new()
     $proc.StartInfo = $psi
@@ -789,15 +787,8 @@ if ($resolvedRealBin) {
         [System.IO.File]::WriteAllText($statusPath, ($preInitStatus | ConvertTo-Json -Depth 4 -Compress), $utf8NoBom)
     } catch {}
 
-    $stderrTask = [System.Threading.Tasks.Task]::Run([Action]{
-        while (-not $proc.StandardError.EndOfStream) {
-            $errLine = $proc.StandardError.ReadLine()
-            if ($null -ne $errLine) {
-                $stderrWriter.WriteLine($errLine)
-                [Console]::Error.WriteLine($errLine)
-            }
-        }
-    })
+    # 使用纯 .NET ReadToEndAsync 读取 stderr，避免线程池线程缺少 PowerShell Runspace 报错
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
 
     try {
         & {
@@ -807,10 +798,15 @@ if ($resolvedRealBin) {
             }
         } | & $teeScript @teeArgs
         $proc.WaitForExit()
-        $stderrTask.Wait(3000) | Out-Null
         $grokExit = $proc.ExitCode
+        if ($stderrTask.Wait(3000)) {
+            $stderrText = $stderrTask.Result
+            if (-not [string]::IsNullOrEmpty($stderrText)) {
+                [System.IO.File]::WriteAllText($stderrPath, $stderrText, $utf8NoBom)
+                [Console]::Error.Write($stderrText)
+            }
+        }
     } finally {
-        if ($stderrWriter) { $stderrWriter.Dispose() }
         if ($proc) { $proc.Dispose() }
     }
 } else {

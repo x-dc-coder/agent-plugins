@@ -77,7 +77,14 @@ foreach ($name in $nameList) {
     $progressUtc = $null
     if ($st -and $st.PSObject.Properties['last_progress_at'] -and $st.last_progress_at) {
         try {
-            $progressUtc = [DateTimeOffset]::Parse([string]$st.last_progress_at).UtcDateTime
+            $rawProg = $st.last_progress_at
+            if ($rawProg -is [DateTime]) {
+                $progressUtc = ([DateTime]$rawProg).ToUniversalTime()
+            } elseif ($rawProg -is [DateTimeOffset]) {
+                $progressUtc = ([DateTimeOffset]$rawProg).UtcDateTime
+            } else {
+                $progressUtc = [DateTimeOffset]::Parse([string]$rawProg).UtcDateTime
+            }
         } catch {}
     }
     if ($progressUtc) {
