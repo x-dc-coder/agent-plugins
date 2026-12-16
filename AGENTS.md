@@ -36,7 +36,7 @@
 仓库启用 `githooks/pre-commit`（首次克隆后执行 `git config core.hooksPath githooks`）。每次提交依次运行：
 
 1. `uv run python scripts/plugin-catalog.py --check`：生成物逐字节一致（R56）
-2. `uv run python scripts/validate.py plugins`：核心基线 4 插件 / 5 技能 + 已登记独立插件（当前 3 个）/ 总计 7 插件 / 9 活跃技能 / 4 辅助目录及跨端契约（R01–R18、R55）
+2. `uv run python scripts/validate.py plugins`：核心基线 4 插件 / 5 技能 + 已登记独立插件（当前 3 个）/ 总计 7 插件 / 11 活跃技能 / 4 辅助目录及跨端契约（R01–R18、R55）
 3. `uv run python scripts/skills-sync --check`：插件技能布局与 `agent-map.yaml` 零漂移（R55）
 4. `uv run python scripts/mcp-apply.py --check`：仅 `codegraph` 受控声明、`exp-contract-ledger` 仅声明与安全校验，且无 SSE / `context7` 包装（R32–R35/R57）
 5. `uv run python -m pytest`：全部测试通过（R58）
