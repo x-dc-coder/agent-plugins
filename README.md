@@ -15,7 +15,7 @@
 | `plugins/agent-infra/` | `private` | `agent-infra` | 1 | 核心基线；Agent 基础设施管理 |
 | `plugins/task-hub/` | `private` | `task-hub` | 1 | 核心基线；个人任务中心与跨会话任务管理 |
 | `plugins/grok-dispatch/` | `private` | `grok-dispatch` | 1 | 独立孵化插件；外部 grok 模型调度与协同工作流 |
-| `plugins/wp-formatter/` | `private` | `wp-formatter` | 1 | 独立孵化插件；Words-Production docx 格式检查、修复与视觉验收（纯 CLI 运行时） |
+| `plugins/docraft/` | `private` | `wp-formatter` | 1 | 独立孵化插件 DocCraft（原 `wp-formatter`）；docx 格式检查、修复与视觉验收（纯 CLI 运行时） |
 
 `diagram` 的 4 个辅助目录位于 `plugins/diagram-drawing/skills/diagram/scripts/`：
 

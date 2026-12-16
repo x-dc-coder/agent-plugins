@@ -1,0 +1,18 @@
+[project]
+name = "diagram-drawing"
+version = "1.0.0"
+description = "Generate and validate ER, module, sequence, and use case diagrams."
+requires-python = ">=3.11"
+dependencies = [
+    "Pillow>=10.0.0",
+    "sqlglot>=20.0.0",
+    "pytest>=8.0.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-q --import-mode=importlib"

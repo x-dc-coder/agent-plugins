@@ -5,8 +5,8 @@ description: >-
 license: MIT
 compatibility: Requires Python >= 3.12 and uv (optional Windows Word COM / Pandoc / Poppler for full mode).
 metadata:
-  plugin: wp-formatter
-  version: "0.2.0"
+  plugin: docraft
+  version: "0.3.0"
   requires-bins: "uv"
   related-skills: ""
 ---

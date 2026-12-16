@@ -1,0 +1,16 @@
+{
+  "name": "agent-plugins",
+  "owner": {
+    "name": "x-dc"
+  },
+  "plugins": [
+    {
+      "category": "drawing",
+      "description": "Generate and validate ER, module, sequence, and use case diagrams.",
+      "name": "diagram-drawing",
+      "source": "./plugins/diagram-drawing",
+      "strict": true,
+      "version": "1.0.0"
+    }
+  ]
+}

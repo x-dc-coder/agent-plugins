@@ -2,14 +2,14 @@
 
 本仓库按 `docs/engineering/spec/0001-plugin-cross-platform-standard.md`（Lean v2）组织：
 4 个核心插件（5 个核心技能）与 4 个图表辅助目录构成核心基线，另有 3 个私有独立孵化插件
-（`grok-dispatch`、`wp-formatter`、`exp-contract`），全仓共 7 个插件、9 个活跃技能。`agent-map.yaml` 是插件归属、版本、可见性与
+（`grok-dispatch`、`docraft`、`exp-contract`），全仓共 7 个插件、9 个活跃技能。`agent-map.yaml` 是插件归属、版本、可见性与
 发布元数据的唯一事实源；双端 Manifest、根 Marketplace 与 `.agents/plugins.json` 由
 `scripts/plugin-catalog.py` 生成，禁止手工编辑。
 
 ## 目录结构
 
 - `plugins/<plugin>/skills/<skill>/SKILL.md`：唯一活跃技能布局，禁止顶层平铺技能目录。
-- 私有独立孵化插件（`category: standalone`、`lifecycle: incubating`）沿用同一插件技能布局，当前登记为 `grok-dispatch`、`wp-formatter` 与 `exp-contract`（`exp-contract` 含 `exp-contract`、`swanlab-sync` 两个技能，插件目录与生成物由后续切片落盘）。
+- 私有独立孵化插件（`category: standalone`、`lifecycle: incubating`）沿用同一插件技能布局，当前登记为 `grok-dispatch`、`docraft` 与 `exp-contract`（`exp-contract` 含 `exp-contract`、`swanlab-sync` 两个技能，插件目录与生成物由后续切片落盘）。
 - `plugins/diagram-drawing/skills/diagram/scripts/diagram-{er,module,sequence,usecase}/`：四个图表辅助目录，不是独立技能，不得包含 `SKILL.md`。
 - 插件内禁止 `agents/` 目录、`agents/*.md` 与 `agents/openai.yaml`（R09）。
 - `scripts/`、`tests/`、`docs/`、`agent-map.yaml`、`registry.yaml`、`AGENTS.md`、`archive/`、`skills-output/` 为根治理文件，不进入插件与公开导出树（R07）。

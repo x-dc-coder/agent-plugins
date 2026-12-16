@@ -1,0 +1,241 @@
+{
+  "files": [
+    {
+      "path": ".agents/plugins.json",
+      "sha256": "4840fc47836c4809424430d20ddae8b434976d3ba085de3643107931004723c3",
+      "size": 61
+    },
+    {
+      "path": ".claude-plugin/marketplace.json",
+      "sha256": "84bb4245dddb73e5db00ffeefad70c436e2193b2e8308dddcf86295b7d6584f5",
+      "size": 344
+    },
+    {
+      "path": "plugins/diagram-drawing/.claude-plugin/plugin.json",
+      "sha256": "e0765349bce12ea87b73604fcd1d917fe0da467c4d2387abd6aca4da278df6b4",
+      "size": 348
+    },
+    {
+      "path": "plugins/diagram-drawing/CHANGELOG.md",
+      "sha256": "47b71f99e6b93d52d73ebecfdb52e2bb64dd7c2a4bf28dc8d18d273a4f75dc57",
+      "size": 234
+    },
+    {
+      "path": "plugins/diagram-drawing/LICENSE",
+      "sha256": "66541c7e327291fc7441d6f91c04cf5111bde2323e5347adf0ab94dead4e2911",
+      "size": 1061
+    },
+    {
+      "path": "plugins/diagram-drawing/README.md",
+      "sha256": "1823f09fedb3d13fbcb961f648319194c71b15fc574cdd4bc9ad3fdf10807b67",
+      "size": 508
+    },
+    {
+      "path": "plugins/diagram-drawing/THIRD_PARTY_NOTICES.md",
+      "sha256": "325dfe29c9c1af99e69b7650d573688f934f480bca4f0d823d1b19cf06331d46",
+      "size": 756
+    },
+    {
+      "path": "plugins/diagram-drawing/hooks.json",
+      "sha256": "64e33c381f964252c8a12654d16386cbff8c9cd3323366e16df57a2a70a1902f",
+      "size": 989
+    },
+    {
+      "path": "plugins/diagram-drawing/hooks/adapters/agy.mjs",
+      "sha256": "37b48a3546a40cbd180ddd7a0f79ac928c05d9da5f5c11e012e546f9d946eaee",
+      "size": 2875
+    },
+    {
+      "path": "plugins/diagram-drawing/hooks/adapters/claude.mjs",
+      "sha256": "e9fb4fe16e16e7c275ad8b7c11020c0f852d1f4816d24410d78a307cc949dddc",
+      "size": 2757
+    },
+    {
+      "path": "plugins/diagram-drawing/hooks/core/normalize.mjs",
+      "sha256": "4e3dfa9506353df39b936a420b5de70db17b45b9c9937a9781086bfd2ea4bbc0",
+      "size": 4552
+    },
+    {
+      "path": "plugins/diagram-drawing/hooks/core/policy.mjs",
+      "sha256": "5fdbbf362c65e82dcf5d334d23865040ac470d07d3057a4ccda59cc76a8d73d9",
+      "size": 18832
+    },
+    {
+      "path": "plugins/diagram-drawing/hooks/hooks.json",
+      "sha256": "db597ad270352c1762ac9179a040bffbd92bc1915a86498f4fa2b64ef9717d8b",
+      "size": 1071
+    },
+    {
+      "path": "plugins/diagram-drawing/lib/__init__.py",
+      "sha256": "8828d4be76498fe0da6b66db245996e13e90f9363e4acab105014954dcada219",
+      "size": 61
+    },
+    {
+      "path": "plugins/diagram-drawing/lib/fonts.py",
+      "sha256": "f493aa1a8e94a46d918cfdeb63420ea572f3e2dea024aad241422e6d48e02465",
+      "size": 3891
+    },
+    {
+      "path": "plugins/diagram-drawing/lib/output.py",
+      "sha256": "763ebdc995c4565707ef4bb6fec7ebbd023136e05ce07b866772fa0060efbb39",
+      "size": 3502
+    },
+    {
+      "path": "plugins/diagram-drawing/plugin.json",
+      "sha256": "2a865d4a9fdb819b69e8a472dc18af49fd2cc61283aeb3b50a72b4490c171170",
+      "size": 315
+    },
+    {
+      "path": "plugins/diagram-drawing/pyproject.toml",
+      "sha256": "aa20632377a523022cbe548f3b78a7c9dda4867410e5227ef6378822420a028e",
+      "size": 392
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/SKILL.md",
+      "sha256": "4e855ab0ffa35520f0cc40e19ac910a65566d62d2927a31dfd58f5d00a9b5035",
+      "size": 4351
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/references/er.md",
+      "sha256": "629e7894660c9ffff7c9441dac4a1ba4e4a048f7b594b581ff1aab2966d4111f",
+      "size": 2825
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/references/flow.md",
+      "sha256": "539f6111f75f4bcd07517999d634e3ca9bef6eb3e9b223f23f218e1abcc1ebea",
+      "size": 12354
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/references/module.md",
+      "sha256": "a393307d5349627afdceeee4e6d93baa13694672623bcff5ca5a22aa9c5bd5a1",
+      "size": 3135
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/references/output-convention.md",
+      "sha256": "f43f2a893f265378f566bac358b6c489abf71c4726c3c3724bef81b21bc2e687",
+      "size": 2188
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/references/sequence.md",
+      "sha256": "02987a099e59f8ab4b0b314bd964523d48a9971e3a064686d21d931a752cee4c",
+      "size": 5697
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/references/usecase.md",
+      "sha256": "b5320f06e3aca117e3aa3aaad14944e64e579b73a15fb1bb2b259ced0b085a7b",
+      "size": 3586
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-er/scripts/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-er/scripts/cli.py",
+      "sha256": "eba09c5a1ada233cedb4645bb5d09e60c2bf1ee0a7476614e55e142e00955d37",
+      "size": 1922
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-er/scripts/models.py",
+      "sha256": "702e68f5b12bb6f1407e983f12215d18d70210cfe95998019580f238238564df",
+      "size": 1078
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-er/scripts/parser.py",
+      "sha256": "07b2243b5dbb17ec9b7eba6ba98ce28d09d0cc168db9f783eb6a926911daf659",
+      "size": 6355
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-er/scripts/renderer.py",
+      "sha256": "65a884ef2e6da9c50cc0d8ae8514ba2f9322415ede98cb91817b0c90fb7097cd",
+      "size": 12070
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-module/docs/module/diagram/system.png",
+      "sha256": "43eaeb5a9345195b08cc75b6c65909d3e6d9c47bd40b598187b973cacbb88881",
+      "size": 214021
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-module/docs/module/json/food_forum.json",
+      "sha256": "7c0f1d37b1ba6c36fb098f551fa1492d4189e0341cd8e1488995ef0656a8f7ee",
+      "size": 1133
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-module/scripts/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-module/scripts/cli.py",
+      "sha256": "2f2b64452765e774486f7d5f98b7284f4fa0209607af63bb879da8b1e3639b02",
+      "size": 2565
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-module/scripts/module.py",
+      "sha256": "c1edf345d46153de7f7719f80fc5425c86dece43f3526fe61a9c077eb3d1e9fc",
+      "size": 16727
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-sequence/docs/sequence/json/system-call-flow.json",
+      "sha256": "9dbfeef0ea3d21bb41f5af8dfd52b764f05dc2ff7d6a911a0abecc5999331bf7",
+      "size": 2271
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-sequence/scripts/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-sequence/scripts/cli.py",
+      "sha256": "c51d67069694e431a9349c35e5a3166a64a072a17c6ee0c92b18e9795503fdd5",
+      "size": 6409
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-usecase/docs/usecase/diagram/user.png",
+      "sha256": "7c407c3fa21a79cbaf532b5c4d2bd673c8e67b611efa8b950620f47d6986e6cb",
+      "size": 66199
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-usecase/docs/usecase/json/admin.json",
+      "sha256": "e4161a69eb73700b0137b5b280b6d7d4a621c6c0e32c0931724b38fb877ef2d0",
+      "size": 123
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-usecase/docs/usecase/json/user.json",
+      "sha256": "3cc728fab4b23458c31b427391b64bf090e032ce227197d1835157037013ae6d",
+      "size": 148
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-usecase/scripts/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-usecase/scripts/cli.py",
+      "sha256": "bdd4b41449c692280802b8604eacb64f3877648a2de9688543f861e7363dffcb",
+      "size": 2581
+    },
+    {
+      "path": "plugins/diagram-drawing/skills/diagram/scripts/diagram-usecase/scripts/usecase.py",
+      "sha256": "e37f153bd0a1736be78e6f3ec91f2518ca6c7bce6ec6b0dba9916b37df11c4f7",
+      "size": 19472
+    },
+    {
+      "path": "plugins/diagram-drawing/tests/test_diagram_plugin.py",
+      "sha256": "f84ed14039b35aafeefe8dcb923ca6cee1e0c492110a3bdff2edc59eb45da1a5",
+      "size": 8530
+    },
+    {
+      "path": "plugins/diagram-drawing/tests/test_hooks.mjs",
+      "sha256": "00228ec06e71cb5637b2f965a8aa5cba7139a8e6a619058f951e6e2223eb220a",
+      "size": 17176
+    },
+    {
+      "path": "plugins/diagram-drawing/uv.lock",
+      "sha256": "2ab4ec0deb293446cb5ccedc3be5a9976a67f537ce132f2181b0452fcba02e23",
+      "size": 31978
+    }
+  ],
+  "generator": "scripts/export-public.py",
+  "schema_version": 1
+}

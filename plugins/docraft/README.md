@@ -1,6 +1,6 @@
-# wp-formatter
+# DocCraft
 
-Words-Production docx 格式检查、模板规范提取确认、审批式事务修复、复验与视觉验收工具包。本插件采用纯 CLI 源码运行时，不提供 MCP 配置。
+DocCraft（原 `wp-formatter`，Words-Production docx 格式检查、模板规范提取确认、审批式事务修复、复验与视觉验收工具包）。本插件采用纯 CLI 源码运行时，不提供 MCP 配置；CLI 命令名仍为 `wp-formatter`。
 
 - 可见性 / Visibility：`private`
 - 版本 / Version：`0.2.0`
@@ -13,18 +13,18 @@ Words-Production docx 格式检查、模板规范提取确认、审批式事务�
 运行时依赖 Python >= 3.12 与 `uv`，源码位于 `src/formatter/`，环境与 CLI 入口声明在插件根目录 `pyproject.toml`。统一调用形式：
 
 ```powershell
-uv run --project plugins/wp-formatter wp-formatter <subcommand> ...
+uv run --project plugins/docraft wp-formatter <subcommand> ...
 ```
 
 常用示例：
 
 ```powershell
-uv run --project plugins/wp-formatter wp-formatter doctor
-uv run --project plugins/wp-formatter wp-formatter inspect --docx <FILE>
-uv run --project plugins/wp-formatter wp-formatter template-extract <TEMPLATE.docx> --no-com
+uv run --project plugins/docraft wp-formatter doctor
+uv run --project plugins/docraft wp-formatter inspect --docx <FILE>
+uv run --project plugins/docraft wp-formatter template-extract <TEMPLATE.docx> --no-com
 ```
 
-在技能内将 `plugins/wp-formatter` 替换为 `<PLUGIN_ROOT>` 即可保持路径与当前工作目录无关。全部子命令、参数与强制工作流见 [skills/wp-formatter/SKILL.md](skills/wp-formatter/SKILL.md)。
+在技能内将 `plugins/docraft` 替换为 `<PLUGIN_ROOT>` 即可保持路径与当前工作目录无关。全部子命令、参数与强制工作流见 [skills/wp-formatter/SKILL.md](skills/wp-formatter/SKILL.md)。
 
 ## 可选能力
 
@@ -37,5 +37,5 @@ uv run --project plugins/wp-formatter wp-formatter template-extract <TEMPLATE.do
 ## 测试
 
 ```powershell
-uv run --project plugins/wp-formatter pytest
+uv run --project plugins/docraft pytest
 ```
