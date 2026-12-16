@@ -15,8 +15,8 @@ metadata:
 
 ## 1. 运行入口与统一约定
 
-- `<PLUGIN_ROOT>` 指本插件根目录（包含 `runtime/pyproject.toml` 与 `vendor/`）。
-- 统一调用形式：`uv run --project <PLUGIN_ROOT>/runtime wp-formatter <subcommand> ...`。本插件为纯 CLI 模式，不依赖 MCP 服务，也不提供 `mcp_config.json`。
+- `<PLUGIN_ROOT>` 指本插件根目录（包含 `pyproject.toml` 与 `src/formatter/`）。
+- 统一调用形式：`uv run --project <PLUGIN_ROOT> wp-formatter <subcommand> ...`。本插件为纯 CLI 模式，不依赖 MCP 服务，也不提供 `mcp_config.json`。
 - 子命令必须放在参数最前，`--project-root` 等选项放在子命令之后：
   - `--project-root <PROJECT_ROOT>`：项目根目录，状态写入 `<PROJECT_ROOT>/.wp-formatter`。
   - 环境变量：`WP_FORMATTER_PROJECT_DIR`（直接指定状态目录）、`WP_FORMATTER_GLOBAL_DIR`（全局目录，默认用户目录下 `.wp-formatter`）、`WP_FORMATTER_PANDOC_PATH`（Pandoc 可执行文件）。
@@ -28,7 +28,7 @@ metadata:
 每次任务先执行环境与目录预检并保存报告：
 
 ```powershell
-uv run --project <PLUGIN_ROOT>/runtime wp-formatter doctor --project-root <PROJECT_ROOT>
+uv run --project <PLUGIN_ROOT> wp-formatter doctor --project-root <PROJECT_ROOT>
 ```
 
 - 读取 `data.word.available`、`data.pandoc.available`、`data.dependencies`、`data.features`、`data.directories`，向用户说明当前能力与缺失项。
@@ -86,7 +86,7 @@ uv run --project <PLUGIN_ROOT>/runtime wp-formatter doctor --project-root <PROJE
    - 所有 `unresolved` 规则必须逐项给出决策；`value` 不得为 `null`；`user_selected_default` 的值必须与 `recommended_default` 逐字一致。
    - 执行确认并签发新规范包：
      ```powershell
-     uv run --project <PLUGIN_ROOT>/runtime wp-formatter template-confirm <DRAFT_SPEC_ID> --project-root <PROJECT_ROOT> --decisions '<JSON_OBJECT>' --confirmed-by <NAME>
+     uv run --project <PLUGIN_ROOT> wp-formatter template-confirm <DRAFT_SPEC_ID> --project-root <PROJECT_ROOT> --decisions '<JSON_OBJECT>' --confirmed-by <NAME>
      ```
    - 记录签发后的新 `spec_id` 与 `spec_sha256`，并用 `schema-validate <SPEC_ID>` 校验规范链。
 3. 已有已确认规范时可用 `spec-list` / `spec-get <SPEC_ID>` 核对 `spec_sha256`；不得把未确认草稿或跨文档不匹配的规范用于修复。
@@ -111,7 +111,7 @@ lint -> fix-preview -> 展示计划并取得用户批准 -> fix-apply -> verify�
 
 1. 执行视觉验收（需要已确认 `spec_id`；完整模式使用 Word 导出 PDF 并由渲染器逐页生成 PNG 证据）：
    ```powershell
-   uv run --project <PLUGIN_ROOT>/runtime wp-formatter visual-verify --version-id <VERSION_ID> --spec-id <SPEC_ID> --project-root <PROJECT_ROOT> [--path B]
+   uv run --project <PLUGIN_ROOT> wp-formatter visual-verify --version-id <VERSION_ID> --spec-id <SPEC_ID> --project-root <PROJECT_ROOT> [--path B]
    ```
    也可对显式文件使用 `--docx <FILE>`。返回内容包括 `status`、`gate`、`reason`、`page_count`、`png_manifest`、`checks`、`violation_pages` 与 `report_path`。
 2. 检查 `png_manifest` 中的全部页面 PNG（不得只抽查首页或抽样页面），逐页肉眼核对页面边界、分页与空白页、标题层级、正文行距与缩进、图表位置与清晰度、题注与双语间距、表格跨页与重复表头、公式编号、参考文献缩进、页码与页眉。

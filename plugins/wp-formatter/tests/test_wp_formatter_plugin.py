@@ -1,19 +1,19 @@
-"""Offline contract tests for the wp-formatter plugin (Option B pure CLI)."""
+"""Offline contract tests for the wp-formatter plugin (pure-CLI source package)."""
 
 from __future__ import annotations
 
 import json
 import re
-import zipfile
+import tomllib
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import yaml
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+PYPROJECT = PLUGIN_ROOT / "pyproject.toml"
+CLI_SOURCE = PLUGIN_ROOT / "src" / "formatter" / "cli.py"
 SKILL_MD = PLUGIN_ROOT / "skills" / "wp-formatter" / "SKILL.md"
-WHEEL = PLUGIN_ROOT / "vendor" / "wp_formatter-0.2.0-py3-none-any.whl"
-ENTRY_POINTS = "wp_formatter-0.2.0.dist-info/entry_points.txt"
 
 EXPECTED_FRONTMATTER = {"name", "description", "license", "compatibility", "metadata"}
 EXPECTED_COMPATIBILITY = (
@@ -49,7 +49,7 @@ NEW_CLI_COMMANDS = {
     "escape-status",
 }
 TEXT_SUFFIXES = {".md", ".json", ".toml", ".py", ".txt", ".ps1", ".yaml", ".yml"}
-SKIP_PARTS = {"__pycache__", ".pytest_cache", ".git", "vendor", ".venv"}
+SKIP_PARTS = {"__pycache__", ".pytest_cache", ".git", ".venv"}
 
 
 def _read_skill_text() -> str:
@@ -64,18 +64,17 @@ def _split_frontmatter(text: str) -> dict:
     return frontmatter
 
 
-def test_wheel_declares_cli_entry_point_and_subcommands() -> None:
-    assert WHEEL.is_file(), f"缺少运行时 wheel: {WHEEL}"
-    with zipfile.ZipFile(WHEEL) as archive:
-        names = set(archive.namelist())
-        assert "formatter/cli.py" in names
-        assert ENTRY_POINTS in names
-        entry_points = archive.read(ENTRY_POINTS).decode("utf-8")
-        assert "[console_scripts]" in entry_points
-        assert "wp-formatter = formatter.cli:main" in entry_points
-        cli_source = archive.read("formatter/cli.py").decode("utf-8")
-        for command in sorted(NEW_CLI_COMMANDS):
-            assert f'"{command}"' in cli_source, f"wheel CLI 缺少子命令声明: {command}"
+def test_source_package_declares_cli_entry_point_and_subcommands() -> None:
+    assert PYPROJECT.is_file(), f"缺少插件根 pyproject.toml: {PYPROJECT}"
+    assert CLI_SOURCE.is_file(), f"缺少本地 CLI 源码: {CLI_SOURCE}"
+    config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    scripts = config.get("project", {}).get("scripts", {})
+    assert scripts.get("wp-formatter") == "formatter.cli:main"
+    assert "formatter-mcp" not in scripts
+
+    cli_source = CLI_SOURCE.read_text(encoding="utf-8")
+    for command in sorted(NEW_CLI_COMMANDS):
+        assert f'"{command}"' in cli_source, f"CLI 源码缺少子命令声明: {command}"
 
 
 def test_skill_frontmatter_and_line_limit() -> None:
@@ -100,18 +99,21 @@ def test_skill_frontmatter_and_line_limit() -> None:
     assert metadata["related-skills"] == ""
 
 
-def test_no_mcp_config_or_local_venv() -> None:
+def test_no_mcp_config_or_legacy_layout() -> None:
     assert not (PLUGIN_ROOT / "mcp_config.json").exists()
-    assert not (PLUGIN_ROOT / ".venv").exists()
+    assert not (PLUGIN_ROOT / "src" / "formatter" / "mcp.py").exists()
+    assert not (PLUGIN_ROOT / "runtime").exists()
+    assert not (PLUGIN_ROOT / "vendor").exists()
     claude_manifest = PLUGIN_ROOT / ".claude-plugin" / "plugin.json"
     if claude_manifest.is_file():
         manifest = json.loads(claude_manifest.read_text(encoding="utf-8-sig"))
         assert "mcpServers" not in manifest
 
 
-def test_skill_uses_runtime_cli_and_documents_all_subcommands() -> None:
+def test_skill_uses_root_cli_and_documents_all_subcommands() -> None:
     text = _read_skill_text()
-    assert "uv run --project <PLUGIN_ROOT>/runtime wp-formatter" in text
+    assert "uv run --project <PLUGIN_ROOT> wp-formatter" in text
+    assert "<PLUGIN_ROOT>/runtime" not in text
     for command in sorted(NEW_CLI_COMMANDS):
         assert f"`{command}`" in text, f"SKILL.md 缺少子命令说明: {command}"
     assert "formatter_" not in text
@@ -168,6 +170,6 @@ def test_readme_and_changelog_document_cli_version() -> None:
     readme = (PLUGIN_ROOT / "README.md").read_text(encoding="utf-8-sig")
     changelog = (PLUGIN_ROOT / "CHANGELOG.md").read_text(encoding="utf-8-sig")
     assert "0.2.0" in readme
-    assert "uv run --project plugins/wp-formatter/runtime wp-formatter" in readme
+    assert "uv run --project plugins/wp-formatter wp-formatter" in readme
     assert "## [0.2.0]" in changelog
     assert "mcp_config.json" in changelog

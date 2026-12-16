@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wp-formatter"
+version = "0.2.0"
+description = "Self-contained pure-CLI Word document formatter"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "lxml>=5.0",
+    "pydantic>=2.0",
+    "pyyaml>=6.0",
+    "Pillow>=10.0",
+    "PyMuPDF>=1.24,<2",
+    "pywin32>=311; sys_platform == 'win32'",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+wp-formatter = "formatter.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests/unit"]
+python_files = ["test_*.py"]
+addopts = "-q --import-mode=importlib"
+markers = [
+    "txn_io: 事务与原子 I/O",
+    "spec_chain: 规范哈希链",
+    "ledger_cow: 版本对象库与账本",
+    "phases: 编译相位",
+    "pandoc: Pandoc 编译",
+    "anchors: 锚定",
+    "reviews: 审阅",
+    "extract: 模板提取",
+    "visual: 视觉检查",
+    "escape: L3 逃生舱",
+    "word: Word 真机",
+    "word_runtime: Word 运行时",
+    "word_engine: Word 引擎",
+    "bootstrap: 冷启动",
+    "e2e: 端到端",
+    "release: 发行门禁",
+    "unit: 单元测试",
+]

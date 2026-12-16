@@ -1,0 +1,51 @@
+"""Compile-phase contracts and deterministic FixPlan compilation."""
+from formatter.compile.pandoc import PandocInfo, find_pandoc, run_pandoc_md_to_docx, validate_markdown
+from formatter.compile.reference import (
+    ENGINE_OWNER,
+    PANDOC_OWNER,
+    ReferenceCache,
+    ReferenceCompilation,
+    build_reference_docx,
+    compile_engine_operations,
+    compile_owners,
+    compiler_fingerprint,
+    platform_id,
+    require_confirmed_spec,
+)
+from formatter.compile.ops import (
+    OPERATION_KINDS,
+    OPERATION_PHASES,
+    PHASE_REGISTRY,
+    PHASES,
+    FixOperation,
+    FixPlanV2,
+    PhaseSpec,
+    compile_fix_plan,
+    compute_plan_hash,
+)
+
+__all__ = [
+    "ENGINE_OWNER",
+    "PANDOC_OWNER",
+    "PandocInfo",
+    "ReferenceCache",
+    "ReferenceCompilation",
+    "build_reference_docx",
+    "compile_engine_operations",
+    "compile_owners",
+    "compiler_fingerprint",
+    "find_pandoc",
+    "platform_id",
+    "require_confirmed_spec",
+    "run_pandoc_md_to_docx",
+    "validate_markdown",
+    "FixOperation",
+    "FixPlanV2",
+    "OPERATION_KINDS",
+    "OPERATION_PHASES",
+    "PHASE_REGISTRY",
+    "PHASES",
+    "PhaseSpec",
+    "compile_fix_plan",
+    "compute_plan_hash",
+]
