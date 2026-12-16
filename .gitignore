@@ -25,6 +25,9 @@ __pycache__/
 *.zip
 *.tar.gz
 
+# export-public 本地公开导出产物（运行期生成，不提交）
+.dist/
+
 # 系统文件
 .DS_Store
 Thumbs.db
