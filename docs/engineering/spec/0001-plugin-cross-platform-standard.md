@@ -21,7 +21,7 @@ Lean v2 的**核心基线不变量**为 **4 个核心插件、5 个核心技能�
 | `plugins/agent-infra/` | `private` | `agent-infra` | 1 | Agent 基础设施管理 |
 | `plugins/task-hub/` | `private` | `task-hub` | 1 | 个人任务中心与跨会话任务管理 |
 
-> **当前快照（2026-12-15）**：`agent-map.yaml` 在核心基线之外登记了 3 个私有独立孵化插件（`category: standalone`、`lifecycle: incubating`）：`grok-dispatch`（技能 `grok-dispatch`）、`doc-craft`（displayName `DocCraft`，原 `wp-formatter`；技能 `wp-formatter`）与 `exp-contract`（技能 `exp-contract`、`swanlab-sync`）。全仓当前为 **7 个插件 / 9 个活跃技能**（4 个核心插件 / 5 个核心技能 + 3 个独立孵化插件 / 4 个技能）；核心基线、退役集合与公开导出集合（仅 `diagram-drawing`）保持不变。
+> **当前快照（2026-12-15）**：`agent-map.yaml` 在核心基线之外登记了 3 个私有独立孵化插件（`category: standalone`、`lifecycle: incubating`）：`subagent-dispatch`（原 `grok-dispatch`；技能 `subagent-dispatch`）、`doc-craft`（displayName `DocCraft`，原 `wp-formatter`；技能 `wp-formatter`）与 `exp-contract`（技能 `exp-contract`、`swanlab-sync`）。全仓当前为 **7 个插件 / 9 个活跃技能**（4 个核心插件 / 5 个核心技能 + 3 个独立孵化插件 / 4 个技能）；核心基线、退役集合与公开导出集合（仅 `diagram-drawing`）保持不变。
 
 核心基线之外，允许在 `agent-map.yaml` 的 `plugins:` 中声明额外的独立/孵化插件。每个插件可声明 `lifecycle` 字段，缺省为 `active`：
 
@@ -167,7 +167,7 @@ plugins/<plugin-name>/
 
 **规则 R08：组件按需存在。** Manifest 只能声明实际存在的组件路径。`skills/_shared/` 只放共享 Markdown、模板与静态资产，不得放置 `SKILL.md`；Python 共享运行库放 `lib/`，由插件自己的 `pyproject.toml` 管理。
 
-**规则 R09：禁止自定义子代理组件。** 插件不得创建 `agents/` 目录或 `agents/*.md`。并行编排统一使用外部 `/grok-dispatch` 或宿主内置机制，不在插件内定义自定义 subagent。
+**规则 R09：禁止自定义子代理组件。** 插件不得创建 `agents/` 目录或 `agents/*.md`。并行编排统一使用外部 `/subagent-dispatch` 或宿主内置机制，不在插件内定义自定义 subagent。
 
 ### 三、双 Manifest 与根登记
 

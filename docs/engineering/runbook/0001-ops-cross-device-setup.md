@@ -104,7 +104,7 @@ uv run --project plugins/doc-craft wp-formatter --help
 | `plugins/dsh-plugin-dev/` | `private` | active | `dsh-plugin-troubleshooting`、`dsh-ui-optimization` | 核心基线；DSH 插件开发与界面优化 |
 | `plugins/agent-infra/` | `private` | active | `agent-infra` | 核心基线；Agent 基础设施管理 |
 | `plugins/task-hub/` | `private` | active | `task-hub` | 核心基线；个人任务中心与跨会话任务管理 |
-| `plugins/grok-dispatch/` | `private` | incubating | `grok-dispatch` | 独立孵化插件（`category: standalone`）；外部 grok 模型调度与协同工作流 |
+| `plugins/subagent-dispatch/` | `private` | incubating | `subagent-dispatch` | 独立孵化插件（原 `grok-dispatch`，`category: standalone`）；外部模型子代理派发与协同工作流 |
 | `plugins/doc-craft/` | `private` | incubating | `wp-formatter` | 独立孵化插件 DocCraft（原 `wp-formatter`，`category: standalone`）；docx 格式检查、修复与视觉验收，纯 CLI 源码包 `src/formatter/` |
 
 前 4 个插件与 5 个技能构成核心基线；后 2 个插件为私有独立孵化插件（`category: standalone`、`lifecycle: incubating`），各带 1 个活跃技能。全仓合计 6 个插件 / 7 个活跃技能 / 4 个图表辅助目录。

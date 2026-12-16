@@ -1,5 +1,5 @@
 ---
-name: grok-dispatch
+name: subagent-dispatch
 description: >-
   External-first dual-track orchestration combining a strategic thin coordinator,
   hard-gated native helpers (watcher, verifier, arbiter), and placeholder-driven
@@ -8,17 +8,17 @@ description: >-
   reproduction slices (B1/B2), iterative paper writing/review, stream-json
   observability, hard verification, and L3 Google Drive escalation. Use when
   dispatching external grok models for collaborative design, coding, or review.
-  当用户需要通过 /grok-dispatch 调度外部 grok 模型进行协同设计、编码切片、论文写作或交叉评审时使用。
+  当用户需要通过 /subagent-dispatch 调度外部 grok 模型进行协同设计、编码切片、论文写作或交叉评审时使用。
 license: MIT
 compatibility: Requires PowerShell 7.6+ (pwsh) and grok CLI.
 metadata:
-  plugin: grok-dispatch
+  plugin: subagent-dispatch
   version: "0.1.0"
   requires-bins: "grok"
   related-skills: ""
 ---
 
-# Grok Dispatch Workflow
+# Subagent Dispatch Workflow
 
 Use this skill for **External-First, placeholder-driven orchestration** across both software engineering and scientific research. Keep the main client as a **strategic thin coordinator**, route real execution, design, research, and writing through **external `grok` placeholders** defined in [models.md](./references/models.md), and restrict native subagents (`invoke_subagent`) to 3 hard-gated helper roles. (If the active project defines lightweight subagent rules in `.agents/rules/`, also follow them.)
 

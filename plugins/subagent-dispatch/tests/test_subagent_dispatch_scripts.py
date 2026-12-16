@@ -1,4 +1,4 @@
-"""Fault-injection and regression tests for grok-dispatch PowerShell scripts."""
+"""Fault-injection and regression tests for subagent-dispatch PowerShell scripts."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS_DIR = PLUGIN_ROOT / "skills" / "grok-dispatch" / "scripts"
+SCRIPTS_DIR = PLUGIN_ROOT / "skills" / "subagent-dispatch" / "scripts"
 PWSH = shutil.which("pwsh")
 
 pytestmark = pytest.mark.skipif(PWSH is None, reason="pwsh 7.6+ is required")

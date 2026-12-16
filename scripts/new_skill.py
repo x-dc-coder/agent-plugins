@@ -214,12 +214,15 @@ def insert_standalone_plugin(yaml_text: str, plugin: str, skill: str, descriptio
     if re.search(rf"^  {re.escape(plugin)}:\s*$", yaml_text, re.M):
         raise SystemExit(f"agent-map.yaml 已存在插件: {plugin}")
     desc_literal = json.dumps(description, ensure_ascii=False)
+    # 0012 P2：standalone 插件必须声明不等于 ID 的 displayName（由 ID 派生 PascalCase 初值）
+    display_name = " ".join(part.capitalize() for part in plugin.split("-"))
     entry = "\n".join([
         f"  {plugin}:",
         "    visibility: private",
         '    version: "0.1.0"',
         "    category: standalone",
         "    lifecycle: incubating",
+        f"    displayName: {json.dumps(display_name, ensure_ascii=False)}",
         f"    description: {desc_literal}",
         "    author:",
         "      name: x-dc",

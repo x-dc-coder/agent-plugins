@@ -5,11 +5,11 @@
 
 ## 目标与边界
 
-本设计约束 Lean v2 仓库中外部模型编排的实现方式：插件不内置自定义子代理；检索、设计、编码与交叉评审通过独立孵化插件 `grok-dispatch` 调度外部 `grok` 模型完成；角色到模型的绑定集中在插件内单一登记文件，脚本负责安全护栏与过程可观测；本机模型配置与凭据由宿主 `~/.grok/config.toml` 持有。
+本设计约束 Lean v2 仓库中外部模型编排的实现方式：插件不内置自定义子代理；检索、设计、编码与交叉评审通过独立孵化插件 `subagent-dispatch` 调度外部 `grok` 模型完成；角色到模型的绑定集中在插件内单一登记文件，脚本负责安全护栏与过程可观测；本机模型配置与凭据由宿主 `~/.grok/config.toml` 持有。
 
 **不做什么**（每条均带原因）：
 
-- 不在任何插件内创建 `agents/` 目录或 `agents/*.md`：规范 R09/R21 明确禁止自定义子代理组件，宿主内置机制与外部 `/grok-dispatch` 统一承接并行编排。
+- 不在任何插件内创建 `agents/` 目录或 `agents/*.md`：规范 R09/R21 明确禁止自定义子代理组件，宿主内置机制与外部 `/subagent-dispatch` 统一承接并行编排。
 - 不在仓库内保存 API Key、Bearer Token 或私有凭据：凭据只存在于 `~/.grok/config.toml`，避免公开导出与提交历史泄密。
 - 不管理供应商计费、订阅额度与账号生命周期：这些属于外部服务与用户账户设置，本仓库只做调度和结果验收。
 - 不在本设计中新增常驻守护进程或远程调度服务：Mode 1 本地 CLI 加文件侧车即可满足可观测与恢复需求，降低部署和维护成本。
@@ -17,8 +17,8 @@
 
 | 范畴 | 当前工作树现状 | 本次/后续规划 |
 | --- | --- | --- |
-| 编排插件 | `plugins/grok-dispatch/`（`visibility: private`、`category: standalone`、`lifecycle: incubating`，版本 `0.1.0`） | 保持独立孵化；合并或扩展按 [0008](../spec/0008-plugin-skill-management.md) 与 [0001](../spec/0001-plugin-cross-platform-standard.md) 流程执行 |
-| 技能 | `plugins/grok-dispatch/skills/grok-dispatch/SKILL.md` 与 `references/models.md` | 换模型只改 `models.md`，不改 `SKILL.md` 中的角色占位符 |
+| 编排插件 | `plugins/subagent-dispatch/`（`visibility: private`、`category: standalone`、`lifecycle: incubating`，版本 `0.1.0`） | 保持独立孵化；合并或扩展按 [0008](../spec/0008-plugin-skill-management.md) 与 [0001](../spec/0001-plugin-cross-platform-standard.md) 流程执行 |
+| 技能 | `plugins/subagent-dispatch/skills/subagent-dispatch/SKILL.md` 与 `references/models.md` | 换模型只改 `models.md`，不改 `SKILL.md` 中的角色占位符 |
 | 脚本 | `invoke-grok.ps1`、`grok-tee.ps1`、`check-grok-status.ps1`、`extract-grok-result.ps1` | 维持 PowerShell 7.6+ 护栏与现有状态契约 |
 | 连通性核验 | `scripts/check_models.py` 读取本机 `~/.grok/config.toml` 并探测 `grok` CLI | 仅扩充登记模型，不把凭据写入仓库 |
 
@@ -26,7 +26,7 @@
 
 调用链如下，主会话始终是“战略薄协调者”：
 
-1. 主会话读取 `plugins/grok-dispatch/skills/grok-dispatch/SKILL.md` 与 [models.md](../../../plugins/grok-dispatch/skills/grok-dispatch/references/models.md)，把 `<WORKHORSE>` 等占位符解析为具体模型 ID、思考档位与轮次上限。
+1. 主会话读取 `plugins/subagent-dispatch/skills/subagent-dispatch/SKILL.md` 与 [models.md](../../../plugins/subagent-dispatch/skills/subagent-dispatch/references/models.md)，把 `<WORKHORSE>` 等占位符解析为具体模型 ID、思考档位与轮次上限。
 2. 将任务书写入产物目录下的 `scratch/grok-<slug>.prompt.md`，通过 `--prompt-file` 传入；禁止在命令行内联多行提示词。
 3. 主会话调用 `scripts/invoke-grok.ps1`，显式传入 `-Mode`、`-Dir`、`-Slug`、`-m` 以及 `-Skill` 或 `-NoSkill`。包装脚本先执行前置检查，再用 `pwsh` 驱动无头 `grok`，并通过 `grok-tee.ps1` 把 stream-json 落盘为 `.jsonl`、调试日志落盘为 `.debug.log`、侧车状态写入 `.jsonl.status.json`。
 4. 主会话在后台启动长任务后交给 `watcher` 本机子代理监控；`watcher` 只用一次性定时器调用 `check-grok-status.ps1`，出现异常才唤醒主会话，全部任务到达终态后停止调度并由主会话强制清理。
@@ -104,7 +104,7 @@
 
 | 备选方案 | 否决原因（对应目标与边界） |
 | --- | --- |
-| 在各插件内创建 `agents/` 子代理 | 违反 R09/R21；会把编排策略分散到多个插件并增加宿主兼容面，外部 `/grok-dispatch` 已可集中调度 |
+| 在各插件内创建 `agents/` 子代理 | 违反 R09/R21；会把编排策略分散到多个插件并增加宿主兼容面，外部 `/subagent-dispatch` 已可集中调度 |
 | 在 `SKILL.md` 中直接硬编码模型 ID 与档位 | 每次模型轮换都要改技能正文并重新评审；占位符加 `references/models.md` 单点维护即可完成切换，也便于按 `[Seasonal]` 轮换 |
 | 脚本直接调用各供应商 REST API | 需要自行处理鉴权、流式解析、重试与密钥托管；`grok` CLI 已统一配置与 stream-json，包装脚本只负责护栏与观测 |
 | 常驻监控服务或定时轮询进程 | 增加部署、状态清理与崩溃恢复成本；当前用主会话后台任务加 `watcher` 一次性定时器已满足监控需求 |
@@ -120,10 +120,10 @@ uv run python scripts/validate.py plugins
 uv run python scripts/skills-sync --check
 
 # 插件脚本故障注入与回归（无 pwsh 时自动 skip）
-uv run python -m pytest plugins/grok-dispatch/tests/test_grok_dispatch_scripts.py
+uv run python -m pytest plugins/subagent-dispatch/tests/test_subagent_dispatch_scripts.py
 
 # 包装脚本干跑（不真正调用模型）
-pwsh -NoProfile -File plugins/grok-dispatch/skills/grok-dispatch/scripts/invoke-grok.ps1 `
+pwsh -NoProfile -File plugins/subagent-dispatch/skills/subagent-dispatch/scripts/invoke-grok.ps1 `
   -Mode A1 -Dir <SCRATCH_DIR> -Slug dry-test -NoSkill -m <model> --prompt-file <prompt.md> -DryRun
 
 # 本机模型连通性探测（仅对已登记 slug）
@@ -134,7 +134,7 @@ uv run python scripts/check_models.py -m <model-slug>
 
 - `invoke-grok` 缺少 `-Skill`/`-NoSkill`：退出码 2，父目录存在时状态侧车标记错误。
 - `-DryRun`：退出码 0，输出包含 `[invoke-grok] DRY-RUN`。
-- `MAX_TURNS_REACHED`、`PROMPT_ACK_TIMEOUT`、死 PID 与 `STARTING`：`check-grok-status.ps1 -Json` 返回对应状态（由 `test_grok_dispatch_scripts.py` 覆盖）。
+- `MAX_TURNS_REACHED`、`PROMPT_ACK_TIMEOUT`、死 PID 与 `STARTING`：`check-grok-status.ps1 -Json` 返回对应状态（由 `test_subagent_dispatch_scripts.py` 覆盖）。
 - `last_error` 注入 Bearer token 与敏感查询参数后：输出中不含原值且出现 `***`。
 - `check_models.py -m <未登记 slug>`：退出码 1 并列出可用模型；任一模型探测失败时整体退出码 1。
 - 人工边界检查：插件内不存在 `agents/` 或 `agents/*.md`；`SKILL.md` 只含角色占位符，不硬编码模型 ID；`references/models.md` 与日志中无凭据。

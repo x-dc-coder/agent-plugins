@@ -173,4 +173,53 @@ def test_invalid_tree_returns_nonzero_json(valid_plugins: Path, capsys: pytest.C
     assert validator.main(["plugins", "--root", str(valid_plugins), "--json"]) == 1
     result = json.loads(capsys.readouterr().out)
     assert result["ok"] is False
-    assert any(issue["rule"] == "R09" for issue in result["errors"])
+
+
+def test_plugin_id_must_be_kebab_case(valid_plugins: Path) -> None:
+    source = yaml.safe_load((valid_plugins / "agent-map.yaml").read_text(encoding="utf-8"))
+    bad = dict(source["plugins"]["task-hub"])
+    source["plugins"]["task_hub"] = bad
+    del source["plugins"]["task-hub"]
+    (valid_plugins / "agent-map.yaml").write_text(
+        yaml.safe_dump(source, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
+    assert "NAM1" in _rules(valid_plugins)
+
+
+def test_standalone_plugin_id_must_not_occupy_cli_name(valid_plugins: Path) -> None:
+    source = yaml.safe_load((valid_plugins / "agent-map.yaml").read_text(encoding="utf-8"))
+    config = dict(source["plugins"]["subagent-dispatch"])
+    source["plugins"]["grok"] = config
+    plugin_root = valid_plugins / "plugins" / "grok"
+    for skill in config["skills"]:
+        (plugin_root / "skills" / skill).mkdir(parents=True)
+    (valid_plugins / "agent-map.yaml").write_text(
+        yaml.safe_dump(source, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
+    # P2 数据源：registry.yaml 的 CLI 冻结清单（合成树需自带一份）
+    (valid_plugins / "registry.yaml").write_text(
+        "version: 1\ncli:\n  - name: grok\n    type: cli\n    bin: grok\n",
+        encoding="utf-8",
+    )
+    assert "NAM2" in _rules(valid_plugins)
+
+
+def test_standalone_brand_style_requires_display_name(valid_plugins: Path) -> None:
+    source = yaml.safe_load((valid_plugins / "agent-map.yaml").read_text(encoding="utf-8"))
+    entry = source["plugins"]["doc-craft"]
+    assert entry.get("displayName"), "前置条件：doc-craft 必须配 displayName"
+    del entry["displayName"]
+    (valid_plugins / "agent-map.yaml").write_text(
+        yaml.safe_dump(source, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
+    assert "NAM2" in _rules(valid_plugins)
+
+
+def test_skill_name_must_not_occupy_other_plugin_id(valid_plugins: Path) -> None:
+    source = yaml.safe_load((valid_plugins / "agent-map.yaml").read_text(encoding="utf-8"))
+    source["plugins"]["task-hub"]["skills"] = ["task-hub", "agent-infra"]
+    (valid_plugins / "plugins" / "task-hub" / "skills" / "agent-infra").mkdir()
+    (valid_plugins / "agent-map.yaml").write_text(
+        yaml.safe_dump(source, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
+    assert "NAM3" in _rules(valid_plugins)

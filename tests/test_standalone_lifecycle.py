@@ -87,6 +87,8 @@ def _add_standalone(
         "version": "0.1.0",
         "category": "standalone",
         "lifecycle": lifecycle,
+        # 0012 P2：standalone 插件必须声明不等于 ID 的 displayName
+        "displayName": "Adhoc Ops",
         "description": "Ad hoc standalone skill plugin.",
         "author": {"name": "x-dc"},
         "skills": [skill],

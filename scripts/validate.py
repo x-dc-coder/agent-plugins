@@ -312,7 +312,12 @@ def _check_skill(
 
 
 def _check_registration(root: Path, agent_map: dict[str, Any], issues: list[dict[str, str]]) -> None:
-    expected = build_marketplace(agent_map)
+    try:
+        expected = build_marketplace(agent_map)
+    except ValueError as exc:
+        # 非法插件 ID（0012 P1）由 NAMING 规则集报告，此处跳过生成物比对避免崩溃
+        issues.append({"rule": "NAM1", "level": "E", "message": f"插件 ID 未通过生成器词法校验: {exc}"})
+        return
     for relative, data, rule in (
         (".claude-plugin/marketplace.json", expected, "R06"),
         (".agents/plugins.json", {"entries": [{"path": "./plugins"}]}, "R12"),
@@ -495,6 +500,66 @@ def _check_mcp_declarations(root: Path, agent_map: dict[str, Any], issues: list[
                                 })
 
 
+def _check_naming(root: Path, agent_map: dict, configured_plugins: dict, plugins_root: Path, issues: list[dict[str, str]]) -> None:
+    """0012 命名规范（P1/P2/P3）机器校验。"""
+    import re
+
+    id_pattern = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+    # P1 词法：插件 ID（L1）
+    for plugin_id in sorted(configured_plugins):
+        if not id_pattern.match(plugin_id):
+            issues.append({
+                "rule": "NAM1", "level": "E",
+                "message": f"插件 ID 不符合 kebab-case 词法（0012 P1）: {plugin_id}",
+            })
+    # P2 厂商耦合：插件 ID 不得占用 registry.yaml 的 CLI 冻结清单名
+    registry_path = root / "registry.yaml"
+    cli_names: set[str] = set()
+    try:
+        registry = yaml.safe_load(registry_path.read_text(encoding="utf-8")) or {}
+        for entry in registry.get("cli") or []:
+            if isinstance(entry, dict) and entry.get("name"):
+                cli_names.add(str(entry["name"]))
+    except (OSError, yaml.YAMLError):
+        pass  # registry 读取失败由既有 R 系列规则兜底，不在此重复报错
+    # P2 风格：standalone 插件必须域前缀式（含连字符）或品牌词式（必配 displayName）
+    for plugin_id in sorted(configured_plugins):
+        config = configured_plugins.get(plugin_id)
+        if not isinstance(config, dict):
+            continue
+        if plugin_id in cli_names:
+            issues.append({
+                "rule": "NAM2", "level": "E",
+                "message": f"插件 ID 占用 registry CLI 冻结名，禁止厂商耦合（0012 P2）: {plugin_id}",
+            })
+        if config.get("category") == "standalone":
+            display = str(config.get("displayName") or "").strip()
+            if not display or display == plugin_id:
+                issues.append({
+                    "rule": "NAM2", "level": "E",
+                    "message": f"standalone 插件必须声明不等于 ID 的 displayName（0012 P2）: {plugin_id}",
+                })
+    # P1/P3 词法 + 跨插件占用：技能名（L3）
+    plugin_ids = set(configured_plugins)
+    skill_sources: list[tuple[str, str]] = []  # (skill_name, plugin_id)
+    for plugin_id, config in configured_plugins.items():
+        if isinstance(config, dict):
+            for skill in config.get("skills") or []:
+                skill_sources.append((str(skill), plugin_id))
+    for skill_name, owner in skill_sources:
+        if not id_pattern.match(skill_name):
+            issues.append({
+                "rule": "NAM3", "level": "E",
+                "message": f"技能名不符合 kebab-case 词法（0012 P1/P3）: {owner}/{skill_name}",
+            })
+        others = plugin_ids - {owner}
+        if skill_name in others:
+            issues.append({
+                "rule": "NAM3", "level": "E",
+                "message": f"技能名占用其他插件 ID，禁止跨插件前缀占用（0012 P3）: {skill_name}",
+            })
+
+
 def validate_plugins(root: Path = ROOT) -> list[dict[str, str]]:
     """Return all contract violations without modifying the repository."""
     root = root.resolve()
@@ -512,8 +577,12 @@ def validate_plugins(root: Path = ROOT) -> list[dict[str, str]]:
         return [{"rule": "R01", "level": "E", "message": "agent-map.yaml 的 plugins 必须为映射字典"}]
 
     plugin_dirs = {path.name for path in plugins_root.iterdir() if path.is_dir()}
-    for rule, message in farm_model.collect_manifest_issues(agent_map, root=root):
-        issues.append({"rule": rule, "level": "E", "message": message})
+    try:
+        for rule, message in farm_model.collect_manifest_issues(agent_map, root=root):
+            issues.append({"rule": rule, "level": "E", "message": message})
+    except ValueError as exc:
+        # 生成器对非法插件 ID 直接抛出（0012 P1 词法），此处降级为门禁违规并继续 NAMING 校验
+        issues.append({"rule": "NAM1", "level": "E", "message": f"插件 ID 未通过生成器词法校验: {exc}"})
     for name in sorted(plugin_dirs - set(configured_plugins)):
         issues.append({
             "rule": "R01", "level": "E",
@@ -525,6 +594,7 @@ def validate_plugins(root: Path = ROOT) -> list[dict[str, str]]:
             "message": f"agent-map.yaml 声明的插件目录缺失: plugins/{name}",
         })
     _check_mcp_declarations(root, agent_map, issues)
+    _check_naming(root, agent_map, configured_plugins, plugins_root, issues)
 
     retired = agent_map.get("retired")
     if not isinstance(retired, list) or len(retired) != 27 or set(retired) != RETIRED_SKILLS:

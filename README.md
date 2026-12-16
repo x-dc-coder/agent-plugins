@@ -14,7 +14,7 @@
 | `plugins/dsh-plugin-dev/` | `private` | `dsh-plugin-troubleshooting`、`dsh-ui-optimization` | 2 | 核心基线；DSH 插件开发、排查与界面优化 |
 | `plugins/agent-infra/` | `private` | `agent-infra` | 1 | 核心基线；Agent 基础设施管理 |
 | `plugins/task-hub/` | `private` | `task-hub` | 1 | 核心基线；个人任务中心与跨会话任务管理 |
-| `plugins/grok-dispatch/` | `private` | `grok-dispatch` | 1 | 独立孵化插件；外部 grok 模型调度与协同工作流 |
+| `plugins/subagent-dispatch/` | `private` | `subagent-dispatch` | 1 | 独立孵化插件（原 `grok-dispatch`）；外部模型子代理派发与协同工作流 |
 | `plugins/doc-craft/` | `private` | `wp-formatter` | 1 | 独立孵化插件 DocCraft（原 `wp-formatter`）；docx 格式检查、修复与视觉验收（纯 CLI 运行时） |
 
 `diagram` 的 4 个辅助目录位于 `plugins/diagram-drawing/skills/diagram/scripts/`：
