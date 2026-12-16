@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.6
+#Requires -Version 7.6
 <#
 .SYNOPSIS
     Safe headless wrapper for `grok` CLI with preset modes, explicit skill injection, tool whitelists, and stream-json teeing.
@@ -374,15 +374,17 @@ function Add-DefaultFlag([string[]]$FlagNames, [string[]]$TokensToAdd) {
     }
 }
 
+# 执行工具白名单同时纳入 Unix 侧 bash 与 Windows 侧 run_command（pwsh）；
+# grok 对不存在的工具名仅告警，不影响其余工具，跨平台安全。
 $A1Tools = 'read_file,grep,list_dir,lsp,search_tool,use_tool'
-$ExecTools = 'read_file,grep,list_dir,lsp,search_replace,write,bash,get_task_output,kill_task,todo_write,search_tool,use_tool'
+$ExecTools = 'read_file,grep,list_dir,lsp,search_replace,write,bash,run_command,get_task_output,kill_task,todo_write,search_tool,use_tool'
 
 if ($Mode) {
     switch ($Mode) {
         'A1' {
             Add-DefaultFlag @('--permission-mode') @('--permission-mode', 'bypassPermissions')
             Add-DefaultFlag @('--tools') @('--tools', $A1Tools)
-            Add-DefaultFlag @('--disallowed-tools') @('--disallowed-tools', 'write,edit,search_replace,apply_patch,bash')
+            Add-DefaultFlag @('--disallowed-tools') @('--disallowed-tools', 'write,edit,search_replace,apply_patch,bash,run_command')
             Add-DefaultFlag @('--disable-web-search') @('--disable-web-search')
             Add-DefaultFlag @('--no-plan') @('--no-plan')
             Add-DefaultFlag @('--no-memory') @('--no-memory')
@@ -429,7 +431,7 @@ if ($Mode) {
         'ResumeA1' {
             Add-DefaultFlag @('--permission-mode') @('--permission-mode', 'bypassPermissions')
             Add-DefaultFlag @('--tools') @('--tools', $A1Tools)
-            Add-DefaultFlag @('--disallowed-tools') @('--disallowed-tools', 'write,edit,search_replace,apply_patch,bash')
+            Add-DefaultFlag @('--disallowed-tools') @('--disallowed-tools', 'write,edit,search_replace,apply_patch,bash,run_command')
             Add-DefaultFlag @('--disable-web-search') @('--disable-web-search')
             Add-DefaultFlag @('--no-plan') @('--no-plan')
             Add-DefaultFlag @('--no-memory') @('--no-memory')

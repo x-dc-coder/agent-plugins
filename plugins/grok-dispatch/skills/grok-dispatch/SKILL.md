@@ -95,14 +95,14 @@ Prefer the concise preset mode syntax (`-Mode A1|A2|B1|B2|ResumeA1|ResumeB` + `-
 
 ### Mode A: Review, Acceptance, Research & Writing Critique
 
-- **A1 — Static Review / Read-Only Research / Literature Deep Search**: Uses `bypassPermissions`, read-only tool whitelist (`read_file,grep,list_dir,lsp,search_tool,use_tool`) + `--disallowed-tools "write,edit,search_replace,apply_patch,bash"` + `--disable-web-search`. **Never use `--permission-mode plan` in headless mode** (unconditionally blocked). If a design/review model needs small-scope command or unit-test self-checks, use **A2** temporary worktree instead.
+- **A1 — Static Review / Read-Only Research / Literature Deep Search**: Uses `bypassPermissions`, read-only tool whitelist (`read_file,grep,list_dir,lsp,search_tool,use_tool`) + `--disallowed-tools "write,edit,search_replace,apply_patch,bash,run_command"` + `--disable-web-search`. **Never use `--permission-mode plan` in headless mode** (unconditionally blocked). If a design/review model needs small-scope command or unit-test self-checks, use **A2** temporary worktree instead.
   ```powershell
   & "<SKILL_DIR>\scripts\invoke-grok.ps1" `
     -Mode A1 -Dir "<SCRATCH_DIR>" -Slug "<slug>" -NoSkill ` # or -Skill "<name_or_path,...>"
     -m "<RESOLVED_MODEL>" --reasoning-effort "<EFFORT>" `
     --prompt-file "<PROMPT_FILE>"
   ```
-- **A2 — Verifiable Review (Temp Worktree, Recommended for Code/Reproduction Acceptance & Self-Tested Reviews)**: Auto-creates worktree `verify-<slug>` with `--always-approve` and execution tool whitelist (`read_file,grep,list_dir,lsp,search_replace,write,bash,get_task_output,kill_task,todo_write,search_tool,use_tool`) so the reviewer can run tests or write temporary reproduction tests without touching the main workspace.
+- **A2 — Verifiable Review (Temp Worktree, Recommended for Code/Reproduction Acceptance & Self-Tested Reviews)**: Auto-creates worktree `verify-<slug>` with `--always-approve` and execution tool whitelist (`read_file,grep,list_dir,lsp,search_replace,write,bash,run_command,get_task_output,kill_task,todo_write,search_tool,use_tool`; `run_command` is the Windows/pwsh execution tool, `bash` the Unix one) so the reviewer can run tests or write temporary reproduction tests without touching the main workspace.
   ```powershell
   & "<SKILL_DIR>\scripts\invoke-grok.ps1" `
     -Mode A2 -Dir "<SCRATCH_DIR>" -Slug "<slug>" -NoSkill ` # or -Skill "<name_or_path,...>"
