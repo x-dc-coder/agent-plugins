@@ -1,0 +1,93 @@
+{
+  "project": "MP2609026 新质生产力赋能经济高质量发展的路径研究",
+  "date": "2026-12-16",
+  "platform": "PaperYY 至尊版",
+  "public_algorithm_note": "连续重复阈值 13，灵敏度 65%（平台提交页公示）",
+  "runs": [
+    {
+      "id": "original_docx",
+      "account": "old",
+      "input": "docx_upload",
+      "strategy": "原始报告",
+      "rate_percent": 25.9,
+      "detected_chars": 4763,
+      "duplicated_chars": 1233,
+      "duplicate_spots": 38,
+      "report_ref": "用户原始本地查重报告"
+    },
+    {
+      "id": "baseline_paste",
+      "account": "old",
+      "input": "text_paste",
+      "strategy": "原稿纯文本重投",
+      "rate_percent": 24.3,
+      "detected_chars": 5174,
+      "duplicated_chars": 1255,
+      "duplicate_spots": 39,
+      "report_url": "https://report3.paperyy.com/20261216/9-e21834d7-020d-44a8-add3-25c53f2fcf14/index.html"
+    },
+    {
+      "id": "A",
+      "account": "old",
+      "input": "text_paste",
+      "strategy": "词面替换",
+      "rate_percent": 12.9,
+      "detected_chars": 5299,
+      "duplicated_chars": 683,
+      "duplicate_spots": 20,
+      "report_url": "https://report3.paperyy.com/20261216/9-f9179769-585c-4ea4-ab16-a8ad1f3cbaa7/index.html"
+    },
+    {
+      "id": "B",
+      "account": "old",
+      "input": "text_paste",
+      "strategy": "句式重构",
+      "rate_percent": 12.2,
+      "detected_chars": 5554,
+      "duplicated_chars": 678,
+      "duplicate_spots": 26,
+      "report_url": "https://report3.paperyy.com/20261216/9-380bda62-43a8-4ead-81e0-5638d625376d/index.html"
+    },
+    {
+      "id": "C",
+      "account": "old",
+      "input": "text_paste",
+      "strategy": "论证重写",
+      "rate_percent": 8.9,
+      "detected_chars": 5800,
+      "duplicated_chars": 519,
+      "duplicate_spots": 18,
+      "report_url": "https://report3.paperyy.com/20261216/9-5c31ae37-6565-40c3-bb9a-6cbf8ad33a81/index.html"
+    },
+    {
+      "id": "C2",
+      "account": "new",
+      "input": "docx_upload",
+      "strategy": "C + 定向清理残余命中",
+      "rate_percent": 6.5,
+      "detected_chars": 5485,
+      "duplicated_chars": 359,
+      "duplicate_spots": 13,
+      "aigc_percent": 73.4,
+      "report_url": "https://report3.paperyy.com/20261216/4-9a7f6f45-dce8-4756-a50b-7453c05b3f5a/index.html"
+    },
+    {
+      "id": "C3",
+      "account": "new",
+      "input": "docx_upload",
+      "strategy": "C2 + 只重写 P12 残留",
+      "rate_percent": 5.6,
+      "detected_chars": 5493,
+      "duplicated_chars": 308,
+      "duplicate_spots": 11,
+      "aigc_percent": 73.5,
+      "report_url": "https://report3.paperyy.com/20261216/4-dc307745-50bc-430b-8547-5bdabd5999de/index.html",
+      "remaining_all_structural": [
+        "封面论文题目行",
+        "学校统一说明三条",
+        "关键词一行",
+        "标题/小标题/表题"
+      ]
+    }
+  ]
+}

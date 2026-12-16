@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.0] - 2026-12-17
+
+### Added
+
+- 新增技能 `aigc-reduce`：AIGC 疑似率定位、五规律白话化改写、回写与平台复测（含 12 个实测脚本、维普/知网双模型手册与真值样本）。
+- 新增技能 `duplication-reduce`：查重报告解析、三策略改写（论证重写优先）、回写审计与平台复测（含 5 个脚本、PaperYY 提交流程与案例数据）。
+- 两技能均带红线条款：仅处理用户本人文稿、先降重后降 AI、平台提交须用户确认、仿版结果仅作自查底线。
+- 插件运行时新增 `python-docx` 依赖。
+
+## [0.3.0] - 2026-12-17
+
+### Changed
+
+- 插件 ID 由 `wp-formatter` 更名为 `docraft`（displayName: `DocCraft`），技能 `wp-formatter` 与 CLI 命令名、`wp-formatter` Python 包名、`.wp-formatter` 状态目录保持不变。
+- 随后插件 ID 由 `docraft` 调整为 `doc-craft`（目录名与 ID 保持小写连字符一致），`DocCraft` displayName 不变。
+- 同步 `agent-map.yaml`、双端 `plugin.json` 与 `SKILL.md` 的 `metadata.plugin` 声明。
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
@@ -21,8 +38,3 @@
 
 - 初始创建独立孵化插件 `wp-formatter`（`category: standalone`，`lifecycle: incubating`）。
 - 收录 `wp-formatter` 技能。
-## 0.3.0（插件更名 DocCraft）
-
-- 插件 ID 由 `wp-formatter` 更名为 `docraft`（displayName: `DocCraft`），技能 `wp-formatter` 与 CLI 命令名、`wp-formatter` Python 包名、`.wp-formatter` 状态目录保持不变。
-- 后续将插件 ID 由 `docraft` 调整为 `doc-craft`（目录名与 ID 保持小写连字符一致），`DocCraft` displayName 不变。
-- 同步 `agent-map.yaml`、双端 `plugin.json` 与 `SKILL.md` 的 `metadata.plugin` 声明。

@@ -1,0 +1,11 @@
+{
+  "space": "paperyy-rewrite-reusable",
+  "mode": "docx",
+  "file": "/absolute/path/to/paper.docx",
+  "textFile": "",
+  "title": "20261217_实验前缀_唯一标题_便于在报告中定位",
+  "author": "作者姓名",
+  "timeoutSeconds": 300,
+  "keepOpen": false,
+  "dryRun": false
+}

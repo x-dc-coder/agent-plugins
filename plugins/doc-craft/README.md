@@ -1,12 +1,12 @@
 # DocCraft
 
-DocCraft（原 `wp-formatter`，Words-Production docx 格式检查、模板规范提取确认、审批式事务修复、复验与视觉验收工具包）。本插件采用纯 CLI 源码运行时，不提供 MCP 配置；CLI 命令名仍为 `wp-formatter`。
+DocCraft（原 `wp-formatter`，Words-Production docx 格式检查、模板规范提取确认、审批式事务修复、复验与视觉验收、AIGC 降率与查重降重工具包）。本插件采用纯 CLI 源码运行时，不提供 MCP 配置；CLI 命令名仍为 `wp-formatter`。
 
 - 可见性 / Visibility：`private`
 - 版本 / Version：`0.2.0`
 - 分类 / Category：`standalone`
 - 生命周期 / Lifecycle：`incubating`
-- 技能 / Skills：[wp-formatter](skills/wp-formatter/SKILL.md)
+- 技能 / Skills：[wp-formatter](skills/wp-formatter/SKILL.md)、[aigc-reduce](skills/aigc-reduce/SKILL.md)、[duplication-reduce](skills/duplication-reduce/SKILL.md)
 
 ## 运行时
 
