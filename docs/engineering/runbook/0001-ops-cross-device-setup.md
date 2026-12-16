@@ -80,7 +80,7 @@ cd ~/projects/agent-plugins && git config core.hooksPath githooks
 cd ~/projects/agent-plugins
 uv sync                                            # 按 pyproject.toml + uv.lock 建立根 .venv
 uv sync --project plugins/diagram-drawing          # 含 Python 的核心插件独立环境
-uv sync --project plugins/docraft                  # 独立孵化插件 docraft（DocCraft）的纯 CLI 源码包
+uv sync --project plugins/doc-craft                  # 独立孵化插件 docraft（DocCraft）的纯 CLI 源码包
 ```
 
 根治理脚本使用仓库根环境：
@@ -93,7 +93,7 @@ cd ~/projects/agent-plugins && uv run python scripts/<script>.py ...
 
 ```bash
 uv run --project plugins/diagram-drawing python ...
-uv run --project plugins/docraft wp-formatter --help
+uv run --project plugins/doc-craft wp-formatter --help
 ```
 
 #### 6 个插件与 7 个活跃技能（4 核心基线 + 2 独立孵化）
@@ -105,7 +105,7 @@ uv run --project plugins/docraft wp-formatter --help
 | `plugins/agent-infra/` | `private` | active | `agent-infra` | 核心基线；Agent 基础设施管理 |
 | `plugins/task-hub/` | `private` | active | `task-hub` | 核心基线；个人任务中心与跨会话任务管理 |
 | `plugins/grok-dispatch/` | `private` | incubating | `grok-dispatch` | 独立孵化插件（`category: standalone`）；外部 grok 模型调度与协同工作流 |
-| `plugins/docraft/` | `private` | incubating | `wp-formatter` | 独立孵化插件 DocCraft（原 `wp-formatter`，`category: standalone`）；docx 格式检查、修复与视觉验收，纯 CLI 源码包 `src/formatter/` |
+| `plugins/doc-craft/` | `private` | incubating | `wp-formatter` | 独立孵化插件 DocCraft（原 `wp-formatter`，`category: standalone`）；docx 格式检查、修复与视觉验收，纯 CLI 源码包 `src/formatter/` |
 
 前 4 个插件与 5 个技能构成核心基线；后 2 个插件为私有独立孵化插件（`category: standalone`、`lifecycle: incubating`），各带 1 个活跃技能。全仓合计 6 个插件 / 7 个活跃技能 / 4 个图表辅助目录。
 
@@ -132,7 +132,7 @@ uv run python scripts/mcp-apply.py --check
 uv run python -m pytest
 ```
 
-- **预期结果**：三次 `uv sync`（根、`plugins/diagram-drawing`、`plugins/docraft`）均退出码 `0`；上述五项门禁全部退出码 `0`，无漂移、契约错误或测试失败；`skills-sync --check` 输出包含 `[plugins] 6 个插件 / 7 个活跃技能` 且核心基线契约一致。
+- **预期结果**：三次 `uv sync`（根、`plugins/diagram-drawing`、`plugins/doc-craft`）均退出码 `0`；上述五项门禁全部退出码 `0`，无漂移、契约错误或测试失败；`skills-sync --check` 输出包含 `[plugins] 6 个插件 / 7 个活跃技能` 且核心基线契约一致。
 - **失败判据**：任一 `uv sync` 失败或任一提交门禁退出码非 `0`（生成物漂移、契约违规、清单不一致、测试失败）即停止后续步骤；按「止血与回滚」恢复环境并修复首个失败项，禁止跳过门禁继续。
 
 #### MCP 与外部工具

@@ -51,7 +51,7 @@ plugins:
       name: x-dc
     skills: [grok-dispatch]
 
-  docraft:
+  doc-craft:
     visibility: private
     version: "0.3.0"
     category: standalone

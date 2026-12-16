@@ -93,7 +93,7 @@ def test_skill_frontmatter_and_line_limit() -> None:
     metadata = frontmatter["metadata"]
     assert isinstance(metadata, dict)
     assert all(isinstance(key, str) and isinstance(value, str) for key, value in metadata.items())
-    assert metadata["plugin"] == "docraft"
+    assert metadata["plugin"] == "doc-craft"
     assert metadata["version"] == "0.2.0"
     assert metadata["requires-bins"] == "uv"
     assert metadata["related-skills"] == ""
@@ -170,6 +170,6 @@ def test_readme_and_changelog_document_cli_version() -> None:
     readme = (PLUGIN_ROOT / "README.md").read_text(encoding="utf-8-sig")
     changelog = (PLUGIN_ROOT / "CHANGELOG.md").read_text(encoding="utf-8-sig")
     assert "0.2.0" in readme
-    assert "uv run --project plugins/docraft wp-formatter" in readme
+    assert "uv run --project plugins/doc-craft wp-formatter" in readme
     assert "## [0.2.0]" in changelog
     assert "mcp_config.json" in changelog

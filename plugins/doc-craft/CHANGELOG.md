@@ -24,4 +24,5 @@
 ## 0.3.0（插件更名 DocCraft）
 
 - 插件 ID 由 `wp-formatter` 更名为 `docraft`（displayName: `DocCraft`），技能 `wp-formatter` 与 CLI 命令名、`wp-formatter` Python 包名、`.wp-formatter` 状态目录保持不变。
+- 后续将插件 ID 由 `docraft` 调整为 `doc-craft`（目录名与 ID 保持小写连字符一致），`DocCraft` displayName 不变。
 - 同步 `agent-map.yaml`、双端 `plugin.json` 与 `SKILL.md` 的 `metadata.plugin` 声明。

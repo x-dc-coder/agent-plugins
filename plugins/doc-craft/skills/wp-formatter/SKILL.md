@@ -5,7 +5,7 @@ description: >-
 license: MIT
 compatibility: Requires Python >= 3.12 and uv (optional Windows Word COM / Pandoc / Poppler for full mode).
 metadata:
-  plugin: docraft
+  plugin: doc-craft
   version: "0.3.0"
   requires-bins: "uv"
   related-skills: ""

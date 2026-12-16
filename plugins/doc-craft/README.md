@@ -13,18 +13,18 @@ DocCraft（原 `wp-formatter`，Words-Production docx 格式检查、模板规�
 运行时依赖 Python >= 3.12 与 `uv`，源码位于 `src/formatter/`，环境与 CLI 入口声明在插件根目录 `pyproject.toml`。统一调用形式：
 
 ```powershell
-uv run --project plugins/docraft wp-formatter <subcommand> ...
+uv run --project plugins/doc-craft wp-formatter <subcommand> ...
 ```
 
 常用示例：
 
 ```powershell
-uv run --project plugins/docraft wp-formatter doctor
-uv run --project plugins/docraft wp-formatter inspect --docx <FILE>
-uv run --project plugins/docraft wp-formatter template-extract <TEMPLATE.docx> --no-com
+uv run --project plugins/doc-craft wp-formatter doctor
+uv run --project plugins/doc-craft wp-formatter inspect --docx <FILE>
+uv run --project plugins/doc-craft wp-formatter template-extract <TEMPLATE.docx> --no-com
 ```
 
-在技能内将 `plugins/docraft` 替换为 `<PLUGIN_ROOT>` 即可保持路径与当前工作目录无关。全部子命令、参数与强制工作流见 [skills/wp-formatter/SKILL.md](skills/wp-formatter/SKILL.md)。
+在技能内将 `plugins/doc-craft` 替换为 `<PLUGIN_ROOT>` 即可保持路径与当前工作目录无关。全部子命令、参数与强制工作流见 [skills/wp-formatter/SKILL.md](skills/wp-formatter/SKILL.md)。
 
 ## 可选能力
 
@@ -37,5 +37,5 @@ uv run --project plugins/docraft wp-formatter template-extract <TEMPLATE.docx> -
 ## 测试
 
 ```powershell
-uv run --project plugins/docraft pytest
+uv run --project plugins/doc-craft pytest
 ```
