@@ -2,7 +2,7 @@
 
 本仓库按 `docs/engineering/spec/0001-plugin-cross-platform-standard.md`（Lean v2）组织：
 4 个核心插件（5 个核心技能）与 4 个图表辅助目录构成核心基线，另有 3 个私有独立孵化插件
-（`subagent-dispatch`、`doc-craft`、`exp-contract`），全仓共 7 个插件、9 个活跃技能。`agent-map.yaml` 是插件归属、版本、可见性与
+（`subagent-dispatch`、`doc-craft`、`exp-contract`），全仓共 7 个插件、11 个活跃技能。`agent-map.yaml` 是插件归属、版本、可见性与
 发布元数据的唯一事实源；双端 Manifest、根 Marketplace 与 `.agents/plugins.json` 由
 `scripts/plugin-catalog.py` 生成，禁止手工编辑。
 
